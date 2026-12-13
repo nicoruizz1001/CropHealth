@@ -47,3 +47,47 @@ All 79 exported fields have valid geometries and distinct source IDs. There are 
 - **Pilot 3 is small.** Field `CSB1825-191825001176973` covers 5.87 ha, just above the 5 ha minimum, and has 484 interior pixels. Only five fields in the inventory have fewer. A non-corn notch also sits on its western edge. Its field statistics will be noisier than those of the other pilots, so read its NDVI trajectory with that in mind. The pilot set stays unchanged so the seeded sample remains reproducible.
 - **One interior is split.** The 10 m inset divides field `CSB1825-191825002944149` (sample rank 6) into a 47.6 ha main part and a separate 363 m² sliver of about 3–4 pixels where the boundary narrows. Both parts lie inside the original polygon and are counted as one field. The `interior` layer therefore stores every interior as a MultiPolygon.
 - **Distances in EPSG:5070.** EPSG:5070 preserves area, so the hectare figures are reliable. It does not preserve distance, which is why the AOI's extent in this CRS (about 12.8 × 13.1 km) is larger than its true size on the ground.
+
+# Phase 3 Sentinel-2 imagery
+
+## Source and access
+
+Sentinel-2 Level-2A surface reflectance (`sentinel-2-l2a`) from the Copernicus Data Space Ecosystem, through the Sentinel Hub Catalog and Process APIs. Authentication uses an OAuth client whose ID and secret live only in the local `.env`. [CDSE Sentinel Hub APIs](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub.html)
+
+```powershell
+.\.venv\Scripts\python.exe -m src.catalog            # season catalog -> data/interim/s2_catalog.parquet
+.\.venv\Scripts\python.exe -m src.download_imagery   # pilot date; add --date YYYY-MM-DD (repeatable)
+.\.venv\Scripts\python.exe -m src.imagery_qa         # checks + results/s2_<date>_qa.png
+```
+
+## Catalog and scene selection
+
+A single tile, **T15TVG**, covers the whole AOI from two relative orbits (R069 and R112), imaged by Sentinel-2A, 2B and 2C. The April 1 – October 31, 2025 search returned 106 products, all processing baseline N0511.
+
+- **Coarse cloud screen.** Products above 95% scene cloud cover are dropped (21). Scene cloud cover says little about individual fields, so the limit is deliberately permissive; per-field quality is decided from SCL in Phases 4–5.
+- **One observation per date.** On 12 dates two satellites pass about 10 minutes apart on different orbits. The kept product has the largest AOI coverage, then the lowest scene cloud cover, then the earliest sensing time. The other product IDs are recorded as `alternative_product_ids` (9 rows are `same_date_duplicate` after the cloud screen).
+- **Split granule.** On 2025-08-05 one R069 pass was delivered as two products, one covering 35% of the AOI. The partial product is excluded (`partial_aoi_coverage`).
+
+Result: **75 dates** with one selected product each. Every row keeps its product ID, sensing time, platform, orbit, tile, scene cloud cover, AOI coverage and footprint.
+
+## Grid and request design
+
+- **Fixed grid.** EPSG:32615 (UTM 15N, the tile's native CRS), 10 m, bounds = AOI + 100 m margin snapped outward to 20 m multiples: origin (440540, 4657020), 1290 × 1298 pixels. Sentinel-2 10 m and 20 m pixel edges fall on these multiples, so nearest-neighbour sampling copies B02–B08 unchanged and each 20 m SCL pixel becomes an exact 2 × 2 block. Upsampling SCL adds no information. Field polygons will be reprojected to this grid in Phase 5.
+- **Bands.** `reflectance.tif`: FLOAT32 B02, B03, B04, B08 in reflectance units (0–1), NaN where there is no data. `quality.tif`: UINT8 SCL and dataMask. Separate files keep SCL categorical.
+- **Harmonization.** Baseline N0400+ products carry a +1000 DN offset. Requests set `harmonizeValues: true`. A test on the pilot scene showed raw DN of 1177 and harmonized DN of 177 for the same blue pixel, and the reflectance output (0.0177) is harmonized either way.
+- **Exactly one acquisition.** The time window is the product's sensing time ± 3 minutes (same-day passes are 10 minutes apart). The evalscript also filters granules to the selected product ID, and the downloader rejects a response whose metadata names any other product.
+
+## Manifest, caching and quota
+
+`data/raw/sentinel2/manifest.json` records per date: product IDs and alternatives, sensing time, platform, orbit, tile, the grid, the full request (minus evalscript) and its SHA-256, processing units spent, granules actually used, service version, file paths with SHA-256 checksums, a value summary (valid fraction, reflectance range, SCL counts) and status/errors. A date is skipped when its previous request was identical, succeeded and both files still match their checksums. Requests retry 429/5xx and connection errors up to five times with exponential backoff (honouring `Retry-After`); a persistent 429 stops the run.
+
+The pilot scene cost **21.3 processing units**, so all 75 dates would cost about 1,600. Check remaining quota in the Sentinel Hub dashboard before scaling up.
+
+## Pilot observation (Checkpoint 3)
+
+**2025-07-14**, `S2C_MSIL2A_20250714T165921_N0511_R069_T15TVG_20250714T222410`, 0.13% scene cloud cover.
+
+- Every pixel has data. SCL: vegetation 1,465,396; not vegetated 200,212; unclassified 7,008; water 1,008; dark area 796; no cloud, shadow or cirrus.
+- `src/imagery_qa.py` re-opened both files and confirmed CRS, resolution, size, origin, band names and dtypes, product tags, dataMask ∈ {0, 1}, SCL ∈ 1–11 on valid pixels, finite reflectance on valid pixels and NaN elsewhere.
+- **Band order and alignment.** Across 222,571 clear vegetation pixels inside the 79 corn interiors, median NDVI is 0.908 and green exceeds red on 99.8% of pixels (median B02 0.027, B03 0.044, B04 0.023, B08 0.478), as expected for mid-July corn. Swapped red/NIR bands would give negative NDVI.
+- `results/s2_20250714_qa.png` shows true colour, red, NIR and SCL with all fields and the pilots, plus a 10 m close-up of pilot 1 in which the CSB boundary follows the field edges and road and the 10 m inset stays inside uniform canopy.

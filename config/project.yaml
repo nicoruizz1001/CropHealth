@@ -14,6 +14,16 @@ project:
   imagery:
     collection: sentinel-2-l2a
     resolution_m: 10
+    # Fixed analysis grid: native UTM zone of tile T15TVG, snapped to the 20 m SCL grid so
+    # 10 m bands are copied pixel for pixel and each 20 m SCL pixel maps to a 2 x 2 block.
+    grid_crs: EPSG:32615
+    grid_snap_m: 20
+    grid_margin_m: 100
+    # Coarse catalog screen only. A cloudy scene can still have clear fields.
+    max_scene_cloud_cover: 95
+    # Half-width of the Process API time window around the selected product's sensing time.
+    acquisition_window_minutes: 3
+    pilot_date: "2025-07-14"
   thresholds:
     minimum_field_area_ha: 5
     field_inset_m: 10
