@@ -24,7 +24,7 @@ Open `notebooks/01_field_selection.ipynb` with the project Python environment to
 
 ## Field selection
 
-The initial 10 × 10 km box yielded 39 qualifying fields. The expanded box is 12.6 × 12.7 km around the same center and uses the same quality thresholds. Of the 720 source features, 597 fell completely inside the AOI after geometry repair, 259 remained after the area and duplicate filters, and 79 passed the raster and overlap checks.
+The initial 10 × 10 km box yielded 39 qualifying fields. The expanded box is 12.6 × 12.7 km (geodesic edge lengths on WGS84) around the same center and uses the same quality thresholds. Of the 720 source features, 597 fell completely inside the AOI after geometry repair, 259 remained after the area and duplicate filters, and 79 passed the raster and overlap checks.
 
 - Use whole CSB polygons and retain fields at least 5 hectares in size. Inset each field by 10 m in EPSG:5070 and require at least 100 interior pixel centers at 10 m resolution.
 - Divide corn pixels by valid CDL pixels for `corn_fraction`. Divide valid CDL pixels by all expected interior pixel centers for `cdl_coverage`. Require at least 90% corn and at least 95% coverage. These thresholds measure agreement with the CDL crop classification.
@@ -41,3 +41,9 @@ The initial 10 × 10 km box yielded 39 qualifying fields. The expanded box is 12
 | `results/pilot_field_alignment.png` | Close inspection of all five pilot fields and their insets |
 
 All 79 exported fields have valid geometries and distinct source IDs. There are no overlapping interiors. Recounting pixels on the full exported CDL grid reproduced all three pixel totals for every selected field. All five pilot panels were visually inspected. They contain 94.5–97.8% corn with full CDL coverage. Some small soybean and other class patches remain along the inset margins. The polygons and crop codes are USDA estimates, and this review measures alignment with the CDL rather than field conditions on the ground.
+
+## Known limitations
+
+- **Pilot 3 is small.** Field `CSB1825-191825001176973` covers 5.87 ha, just above the 5 ha minimum, and has 484 interior pixels. Only five fields in the inventory have fewer. A non-corn notch also sits on its western edge. Its field statistics will be noisier than those of the other pilots, so read its NDVI trajectory with that in mind. The pilot set stays unchanged so the seeded sample remains reproducible.
+- **One interior is split.** The 10 m inset divides field `CSB1825-191825002944149` (sample rank 6) into a 47.6 ha main part and a separate 363 m² sliver of about 3–4 pixels where the boundary narrows. Both parts lie inside the original polygon and are counted as one field. The `interior` layer therefore stores every interior as a MultiPolygon.
+- **Distances in EPSG:5070.** EPSG:5070 preserves area, so the hectare figures are reliable. It does not preserve distance, which is why the AOI's extent in this CRS (about 12.8 × 13.1 km) is larger than its true size on the ground.
