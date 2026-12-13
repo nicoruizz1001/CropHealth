@@ -18,6 +18,10 @@ from matplotlib import pyplot as plt
 from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.patches import Patch
 
+REFLECTANCE_RANGE = (0.0, 1.2)
+MAX_OUT_OF_RANGE_SHARE = 1e-4
+MIN_VEGETATION_NDVI = 0.3
+
 # ESA Sentinel-2 L2A scene classification legend and conventional display colours.
 SCL_CLASSES = {
     0: ("No data", "#000000"), 1: ("Saturated / defective", "#ff0000"),
@@ -69,26 +73,40 @@ def verify(entry, paths, grid):
         failures.append("non-finite reflectance on valid pixels")
     if not np.isnan(reflectance[:, ~valid]).all():
         failures.append("finite reflectance on no-data pixels")
-    values = reflectance[:, valid]
-    if values.size and (values.min() < -0.05 or values.max() > 1.6):
-        failures.append(f"reflectance range {values.min():.3f}-{values.max():.3f}")
+    # Isolated bright pixels (cloud edges, specular roofs) can exceed 1; flag only more than a trace.
+    outside = valid & ((reflectance < REFLECTANCE_RANGE[0]) | (reflectance > REFLECTANCE_RANGE[1])).any(0)
+    if valid.any() and outside.sum() / valid.sum() > MAX_OUT_OF_RANGE_SHARE:
+        failures.append(f"{outside.sum()} valid pixels outside reflectance {REFLECTANCE_RANGE}")
     return failures, arrays
 
 
-def band_order_check(reflectance, scl, fields, transform):
-    """Band order sanity on clear vegetation inside the corn field interiors.
-
-    For green crops NIR (B08) far exceeds red (B04) and green (B03) exceeds red. A swapped
-    order would show up immediately as low or negative NDVI.
-    """
-    inside = geometry_mask(fields.geometry, scl.shape, transform, invert=True) & (scl == 4)
-    blue, green, red, nir = (band[inside] for band in reflectance)
+def _band_stats(reflectance, where):
+    blue, green, red, nir = (band[where] for band in reflectance)
+    if not where.any():
+        return {"pixels": 0, "median": {}, "median_ndvi": float("nan"),
+                "share_green_over_red": float("nan")}
     ndvi = (nir - red) / (nir + red)
     return {
-        "pixels": int(inside.sum()),
+        "pixels": int(where.sum()),
         "median": {b: float(np.median(v)) for b, v in zip(REFLECTANCE_BANDS, (blue, green, red, nir))},
-        "median_ndvi": float(np.median(ndvi)),
+        "median_ndvi": float(np.nanmedian(ndvi)),
         "share_green_over_red": float((green > red).mean()),
+    }
+
+
+def band_order_check(reflectance, scl, fields, transform):
+    """Band order sanity in any season, plus descriptive statistics for the corn fields.
+
+    ``scene_vegetation`` uses every SCL 4 (vegetation) pixel in the scene, where NIR (B08)
+    exceeds red (B04) whatever the crop calendar, so swapped bands give low or negative NDVI.
+    ``corn_interiors`` describes clear vegetation inside the field interiors and depends on
+    crop stage, so it is reported but not tested.
+    """
+    vegetation = scl == 4
+    inside = geometry_mask(fields.geometry, scl.shape, transform, invert=True)
+    return {
+        "scene_vegetation": _band_stats(reflectance, vegetation),
+        "corn_interiors": _band_stats(reflectance, inside & vegetation),
     }
 
 
@@ -150,7 +168,7 @@ def plot(entry, arrays, grid, fields, interiors, path):
         f"{entry['platform']} | scene cloud {entry['scene_cloud_cover']:.2f}% | "
         f"cyan/blue: CSB fields, magenta: pilot fields (dashed: 10 m inset)"
     )
-    fig.savefig(path, dpi=150)
+    fig.savefig(path, dpi=90)
     plt.close(fig)
 
 
@@ -169,8 +187,8 @@ def main(argv=None):
     with rasterio.open(paths["quality"]) as src:
         transform = src.transform
     bands = band_order_check(arrays["reflectance"], arrays["quality"][0], interiors, transform)
-    if bands["median_ndvi"] < 0.3 or bands["share_green_over_red"] < 0.8:
-        failures.append(f"band order or field alignment suspicious: {bands}")
+    if not bands["scene_vegetation"]["median_ndvi"] >= MIN_VEGETATION_NDVI:
+        failures.append(f"band order suspicious: {bands['scene_vegetation']}")
 
     RESULTS.mkdir(parents=True, exist_ok=True)
     out = RESULTS / f"s2_{args.date.replace('-', '')}_qa.png"
@@ -178,10 +196,10 @@ def main(argv=None):
 
     print(f"{args.date}: {grid['width']} x {grid['height']} px, {grid['crs']}, "
           f"{grid['resolution']:.0f} m, origin ({grid['left']:.0f}, {grid['top']:.0f})")
-    print(f"Corn interiors, clear vegetation pixels: {bands['pixels']}, "
-          f"median NDVI {bands['median_ndvi']:.3f}, "
-          f"green > red on {bands['share_green_over_red']:.1%}")
-    print("Band medians:", {k: round(v, 4) for k, v in bands["median"].items()})
+    for name, stats in bands.items():
+        print(f"{name}: {stats['pixels']} SCL-4 pixels, median NDVI {stats['median_ndvi']:.3f}, "
+              f"green > red on {stats['share_green_over_red']:.1%}, band medians "
+              f"{ {k: round(v, 4) for k, v in stats['median'].items()} }")
     print("Checks:", "PASS" if not failures else f"FAIL {failures}")
     print(f"Saved {out.relative_to(ROOT)}")
     if failures:

@@ -89,5 +89,86 @@ The pilot scene cost **21.3 processing units**, so all 75 dates would cost about
 
 - Every pixel has data. SCL: vegetation 1,465,396; not vegetated 200,212; unclassified 7,008; water 1,008; dark area 796; no cloud, shadow or cirrus.
 - `src/imagery_qa.py` re-opened both files and confirmed CRS, resolution, size, origin, band names and dtypes, product tags, dataMask ∈ {0, 1}, SCL ∈ 1–11 on valid pixels, finite reflectance on valid pixels and NaN elsewhere.
-- **Band order and alignment.** Across 222,571 clear vegetation pixels inside the 79 corn interiors, median NDVI is 0.908 and green exceeds red on 99.8% of pixels (median B02 0.027, B03 0.044, B04 0.023, B08 0.478), as expected for mid-July corn. Swapped red/NIR bands would give negative NDVI.
+- **Band order and alignment.** The automatic check uses every SCL 4 (vegetation) pixel in the scene, where NIR exceeds red in any season: it requires median NDVI ≥ 0.3 and would fail with swapped red/NIR bands. On the pilot date that median is 0.850. Inside the 79 corn interiors, 222,571 clear vegetation pixels have median NDVI 0.908 and green exceeds red on 99.8% (median B02 0.027, B03 0.044, B04 0.023, B08 0.478), as expected for mid-July corn. These corn statistics depend on crop stage and are reported, not tested. Reflectance outside 0–1.2 fails the check only above a trace (0.01% of valid pixels); 2025-08-01 has 14 such pixels, which Phase 4 masks.
 - `results/s2_20250714_qa.png` shows true colour, red, NIR and SCL with all fields and the pilots, plus a 10 m close-up of pilot 1 in which the CSB boundary follows the field edges and road and the 10 m inset stays inside uniform canopy.
+
+# Phase 4 cloud masking and NDVI
+
+```powershell
+.\.venv\Scripts\python.exe -m src.download_imagery --date 2025-05-10 --date 2025-07-14 --date 2025-08-01 --date 2025-09-27
+.\.venv\Scripts\python.exe -m src.process_ndvi      # analysis_dates in config -> data/interim/ndvi/
+```
+
+Then run `notebooks/02_ndvi_processing.ipynb` for the visual comparison and checks below.
+
+## Dates
+
+| Date | Platform / orbit | Scene cloud | Role |
+| --- | --- | --- | --- |
+| 2025-05-10 | S2B R069 | 0.05% | Early: planting, mostly bare soil |
+| 2025-07-14 | S2C R069 | 0.13% | Peak canopy (Phase 3 pilot) |
+| 2025-08-01 | S2B R112 | 11.4% | Cloud mask test, near peak |
+| 2025-09-27 | S2B R069 | 0.0% | Late: senescence / dry-down |
+
+## Valid-pixel mask (`src/cloud_masking.py`)
+
+Each pixel receives one reason code, saved as `MASK_<date>_<tile>_<orbit>.tif`. The first code that applies wins:
+
+| Code | Reason | Rule |
+| --- | --- | --- |
+| 0 | valid | none of the below |
+| 1 | no_data | dataMask = 0 |
+| 2 | nonfinite_reflectance | red or NIR is NaN/inf |
+| 3 | cloud_or_shadow | SCL 3 (shadow), 8, 9 (cloud medium/high), 10 (cirrus) |
+| 4 | excluded_scl_class | any other SCL outside the allowlist {4 vegetation, 5 not vegetated} |
+| 5 | reflectance_out_of_range | red or NIR outside 0–1.2: flagged, never clipped |
+| 6 | near_cloud_buffer | otherwise valid, within 2 px of code 3 |
+| 7 | ndvi_undefined | valid, but NDVI could not be computed (see below) |
+
+- **SCL 5 is kept** so that bare soil at planting and senescent canopy at harvest are not discarded. On 2025-05-10 and 2025-09-27, most corn-interior pixels are SCL 5 (only about 6,000 are SCL 4). Masking class 5 would leave a vegetation-only sample with NDVI biased upward.
+- **Dark pixels (SCL 2) are excluded.** They are often terrain or cloud shadow. Across the four dates no SCL 2 pixel falls inside any field interior, so this choice currently costs nothing; recheck it when the full season is processed.
+- **Only the cloud/shadow mask is dilated.** Code 6 is evaluated last, so its count is exactly the valid pixels removed by the buffer, and the undilated mask (code 3) stays recoverable.
+
+### Buffer sensitivity
+
+Fraction of field-interior pixels that are valid, and fields with ≥ 80% valid pixels, by buffer size:
+
+| Date | 0 px | 1 px | 2 px | 3 px |
+| --- | --- | --- | --- | --- |
+| 2025-05-10, 07-14, 09-27 | ≥ 99.98%, 79 fields | same | same | same |
+| 2025-08-01 | 96.29%, 72 | 95.89%, 71 | 95.47%, 71 | 94.98%, 71 |
+
+On 2025-08-01, NDVI of valid corn-interior pixels by distance to the nearest cloud or shadow pixel:
+
+| Distance | Pixels | Median NDVI | 10th percentile |
+| --- | --- | --- | --- |
+| 1 px | 889 | 0.845 | 0.629 |
+| 2 px | 932 | 0.852 | 0.671 |
+| 3 px | 1,082 | 0.850 | 0.703 |
+| 4 px | 1,121 | 0.855 | 0.727 |
+| 5–6 px | 2,374 | 0.866 | 0.741 |
+| 7–10 px | 4,939 | 0.878 | 0.794 |
+| > 20 px | 189,326 | 0.885 | 0.859 |
+
+Pixels next to clouds have a low tail that SCL misses, which would create false low-NDVI anomalies. A **2-pixel (20 m, one native SCL pixel) buffer** removes the worst of it for 0.8% of field pixels on a cloudy date. Contamination fades gradually to about 10 px, so a wider buffer remains an option if Phase 5–6 show cloud-edge artifacts.
+
+## NDVI (`src/vegetation_indices.py`)
+
+`NDVI = (B08 − B04) / (B08 + B04)`, computed in float64 on valid pixels and stored as float32 with NaN as nodata (`NDVI_<date>_<tile>_<orbit>.tif`). A pixel is left undefined and flagged, never clipped, when |B08 + B04| < 0.001 (10 reflectance quantization steps), when an input is not finite, or when |NDVI| > 1. Tests cover the plan's hand calculation (red 0.12, NIR 0.56 → 0.6470588), equal bands, masked pixels, zero and near-zero denominators, shape mismatches and non-finite inputs. No pixel on the four dates triggered an NDVI-level flag. The 14 bright pixels on 2025-08-01 were already caught by the mask (code 5).
+
+Each NDVI and mask raster keeps the Phase 3 grid, CRS and transform and is tagged with the date, product ID, mask settings and the source files' SHA-256. `data/interim/ndvi/ndvi_summary.json` records reason counts for the scene and field interiors, NDVI flags, field NDVI percentiles, SCL counts in fields and the buffer sensitivity.
+
+## Seasonal checks (step 4.7)
+
+| Date | Fields ≥ 80% valid | Median of field medians | 10th–90th percentile |
+| --- | --- | --- | --- |
+| 2025-05-10 | 79 | 0.211 | 0.195–0.224 |
+| 2025-07-14 | 79 | 0.908 | 0.893–0.919 |
+| 2025-08-01 | 71 | 0.885 | 0.872–0.895 |
+| 2025-09-27 | 79 | 0.231 | 0.192–0.260 |
+
+- Every field peaks in July/August above both its May and September values: low at planting, near 0.9 at full canopy, back near bare soil during dry-down. September has the widest spread, consistent with fields maturing or being harvested at different times.
+- **Mixed pixels and alignment.** On 2025-07-14 the 10 m boundary strip removed by the inset has median NDVI 0.881, against 0.907 in the interiors, which supports the inset. In the pilot close-ups the boundaries sit on the same field edges on every date.
+- Pilot 1 is only 19% valid on 2025-08-01 and will be rejected as an unreliable field/date observation in Phase 5. Pilot 3's non-corn western notch is visible on the bare-soil dates (see Known limitations). Pilot 4 shows within-field patchiness in September.
+
+Figures: `results/ndvi_overview_dates.png`, `results/ndvi_pilot1_dates.png`, `results/ndvi_pilots_dates.png`, `results/ndvi_field_trajectories.png`.

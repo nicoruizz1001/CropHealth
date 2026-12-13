@@ -24,6 +24,20 @@ project:
     # Half-width of the Process API time window around the selected product's sensing time.
     acquisition_window_minutes: 3
     pilot_date: "2025-07-14"
+  masking:
+    # SCL allowlist: vegetation and not-vegetated (bare soil). Keeping 5 avoids an upward
+    # NDVI bias at planting and harvest. Everything else is excluded.
+    valid_scl: [4, 5]
+    # Cloud shadow, cloud medium/high probability, thin cirrus: dilated before exclusion.
+    obstruction_scl: [3, 8, 9, 10]
+    # 2 px = 20 m = one native SCL pixel. Chosen from the 2025-08-01 sensitivity test.
+    cloud_buffer_px: 2
+    # Plausible surface reflectance for red and NIR; values outside are flagged, not clipped.
+    reflectance_range: [0.0, 1.2]
+  ndvi:
+    # Reflectance is quantized at 0.0001; |NIR + red| below this leaves NDVI undefined.
+    min_denominator: 0.001
+  analysis_dates: ["2025-05-10", "2025-07-14", "2025-08-01", "2025-09-27"]
   thresholds:
     minimum_field_area_ha: 5
     field_inset_m: 10

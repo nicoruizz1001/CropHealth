@@ -68,6 +68,17 @@ def test_band_order_check_detects_swapped_red_and_nir(scene):
     fields = gpd.GeoSeries([box(446010, 4650160, 446050, 4650190)], crs=GRID.crs)
     fields = gpd.GeoDataFrame(geometry=fields)
     good = band_order_check(reflectance, quality[0], fields, GRID.transform)
-    assert good["pixels"] == 12 and good["median_ndvi"] > 0.8
+    assert good["corn_interiors"]["pixels"] == 12
+    assert good["scene_vegetation"]["pixels"] == 29
+    assert good["scene_vegetation"]["median_ndvi"] > 0.8
     swapped = reflectance[[0, 1, 3, 2]]
-    assert band_order_check(swapped, quality[0], fields, GRID.transform)["median_ndvi"] < 0
+    result = band_order_check(swapped, quality[0], fields, GRID.transform)
+    assert result["scene_vegetation"]["median_ndvi"] < 0
+
+
+def test_verify_tolerates_a_trace_of_bright_pixels_but_not_more(scene):
+    tmp_path, reflectance, quality = scene
+    bright = reflectance.copy()
+    bright[3, 1, 1] = 1.9                      # 1 of 29 valid pixels: far above the trace limit
+    failures, _ = verify(ENTRY, save(scene, bright), grid_dict())
+    assert any("outside reflectance" in f for f in failures)
