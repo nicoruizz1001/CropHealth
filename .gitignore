@@ -1,0 +1,35 @@
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local credentials
+.env
+.env.*
+!.env.example
+
+# Local project planning document
+CropWatch_Project_Plan.txt
+
+# Downloaded or generated geospatial data and imagery
+data/raw/**
+data/interim/**
+data/processed/**
+!data/**/.gitkeep
+data/**/*.gpkg
+data/**/*.tif
+data/**/*.tiff
+data/**/*.parquet
+
+# Generated model artifacts
+*.joblib
+*.pkl
+*.pickle
+*.model
+
+# Local editor and OS files
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

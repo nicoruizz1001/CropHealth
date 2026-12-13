@@ -1,0 +1,9 @@
+{
+  "type": "Feature",
+  "properties": {"name": "Ames, Iowa, USA"},
+  "geometry": {
+    "type": "Polygon",
+    "coordinates": [[[-93.716, 41.948], [-93.564, 41.948], [-93.564, 42.062],
+                     [-93.716, 42.062], [-93.716, 41.948]]]
+  }
+}

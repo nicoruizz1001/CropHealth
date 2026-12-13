@@ -1,0 +1,27 @@
+project:
+  name: CropWatch
+  study_area:
+    name: Ames, Iowa, USA
+    bbox_wgs84: [-93.716, 41.948, -93.564, 42.062]
+    aoi_file: config/aoi.geojson
+    analysis_crs: EPSG:5070
+  season:
+    start: "2025-04-01"
+    end: "2025-10-31"
+  crop:
+    name: corn
+    cdl_class: 1
+  imagery:
+    collection: sentinel-2-l2a
+    resolution_m: 10
+  thresholds:
+    minimum_field_area_ha: 5
+    field_inset_m: 10
+    minimum_interior_pixels: 100
+    minimum_corn_fraction: 0.90
+    minimum_cdl_coverage: 0.95
+    minimum_valid_pixel_coverage: 0.80
+  field_sample:
+    maximum_count: 100
+    pilot_count: 5
+  random_seed: 42
