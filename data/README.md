@@ -81,7 +81,9 @@ Result: **75 dates** with one selected product each. Every row keeps its product
 
 `data/raw/sentinel2/manifest.json` records per date: product IDs and alternatives, sensing time, platform, orbit, tile, the grid, the full request (minus evalscript) and its SHA-256, processing units spent, granules actually used, service version, file paths with SHA-256 checksums, a value summary (valid fraction, reflectance range, SCL counts) and status/errors. A date is skipped when its previous request was identical, succeeded and both files still match their checksums. Requests retry 429/5xx and connection errors up to five times with exponential backoff (honouring `Retry-After`); a persistent 429 stops the run.
 
-The pilot scene cost **21.3 processing units**, so all 75 dates would cost about 1,600. Check remaining quota in the Sentinel Hub dashboard before scaling up.
+The pilot scene cost **21.3 processing units**, so all 75 dates cost about 1,600. Check the remaining quota in the Sentinel Hub dashboard before scaling up. [CDSE quotas](https://documentation.dataspace.copernicus.eu/Quotas.html) · [Rate limits and millisecond retry intervals](https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Overview/RateLimiting.html)
+
+Once the pilot checks pass, run `python -m src.download_imagery --season` against the full season catalog. This makes one request per uncached selected date for the whole grid. Re-run the same command to resume. A persistent rate limit, a rate-limit wait longer than the request timeout or three failures stop the run. Any failed date produces a nonzero exit status.
 
 ## Pilot observation (Checkpoint 3)
 

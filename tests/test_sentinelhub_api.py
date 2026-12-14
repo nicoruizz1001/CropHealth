@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from src.sentinelhub_api import QuotaError, post_with_retries
+from src.sentinelhub_api import PROCESS_URL, QuotaError, post_with_retries
 
 
 def response(status, headers=None):
@@ -47,6 +47,15 @@ def test_client_errors_fail_without_retry(auth):
     with pytest.raises(requests.HTTPError, match="400"):
         post_with_retries(session, auth, "https://x", {}, sleep=lambda _: None)
     assert session.post.call_count == 1
+
+
+def test_cdse_rate_limit_uses_milliseconds(auth):
+    session = Mock(post=Mock(side_effect=[
+        response(429, {"Retry-After": "3400"}), response(200),
+    ]))
+    sleeps = []
+    post_with_retries(session, auth, PROCESS_URL, {}, sleep=sleeps.append)
+    assert sleeps == [3.4]
 
 
 def test_persistent_rate_limit_raises_quota_error(auth):

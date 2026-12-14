@@ -332,8 +332,10 @@ def download_observation(session, auth, observation, grid, project, manifest,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Download Sentinel-2 L2A observations.")
-    parser.add_argument("--date", action="append",
-                        help="Acquisition date (repeatable). Default: the configured pilot date.")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--season", action="store_true", help="All selected dates in season.")
+    selection.add_argument("--date", action="append",
+                           help="Acquisition date (repeatable). Default: the configured pilot date.")
     parser.add_argument("--force", action="store_true", help="Re-download even if cached.")
     args = parser.parse_args(argv)
 
@@ -346,7 +348,14 @@ def main(argv=None):
         raise SystemExit("Run `python -m src.catalog` first.")
     catalog = pd.read_parquet(CATALOG_TABLE)
     selected = catalog[catalog.selected].set_index("date")
+    if not selected.index.is_unique:
+        raise SystemExit("Duplicate selected dates in catalog.")
     dates = args.date or [imagery["pilot_date"]]
+    if args.season:
+        season = project["season"]
+        dates = sorted(d for d in selected.index if season["start"] <= d <= season["end"])
+        if not dates:
+            raise SystemExit("No selected dates in season.")
     missing = [date for date in dates if date not in selected.index]
     if missing:
         raise SystemExit(f"No selected acquisition on {missing}; see {CATALOG_TABLE.name}.")
@@ -357,6 +366,7 @@ def main(argv=None):
     manifest = load_manifest()
     manifest["grid"] = asdict(grid)
     auth = SentinelHubAuth()
+    failures = []
     with requests.Session() as session:
         for date in dates:
             observation = {"date": date, **selected.loc[date].to_dict()}
@@ -364,10 +374,12 @@ def main(argv=None):
                 entry, fetched = download_observation(
                     session, auth, observation, grid, project, manifest, force=args.force)
             except QuotaError as exc:
-                save_manifest(manifest)
                 raise SystemExit(f"Stopping: {exc}") from exc
             except Exception as exc:
                 print(f"{date}: FAILED {exc}")
+                failures.append(date)
+                if len(failures) >= 3:
+                    raise SystemExit(f"Stopping after failures on {failures}") from exc
                 continue
             finally:
                 save_manifest(manifest)
@@ -379,6 +391,8 @@ def main(argv=None):
                 print(f"{date}: cached, unchanged")
     total = sum(e.get("processing_units") or 0 for e in manifest["observations"].values())
     print(f"Manifest: {MANIFEST.relative_to(ROOT)} | processing units recorded: {total:.2f}")
+    if failures:
+        raise SystemExit(f"Failed dates: {failures}")
 
 
 if __name__ == "__main__":

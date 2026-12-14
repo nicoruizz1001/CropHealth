@@ -59,6 +59,11 @@ def post_with_retries(
             retry_after = response.headers.get("Retry-After")
             try:
                 delay = float(retry_after)
+                # CDSE's rate limiter reports milliseconds, unlike standard HTTP.
+                if response.status_code == 429 and url in (PROCESS_URL, CATALOG_SEARCH_URL):
+                    delay /= 1000
+                    if delay > timeout:
+                        raise QuotaError("Retry interval exceeds the request timeout.")
             except (TypeError, ValueError):
                 delay = backoff_seconds * 2 ** (attempt - 1)
         if attempt < max_attempts:
