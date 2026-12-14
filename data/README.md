@@ -103,6 +103,8 @@ Once the pilot checks pass, run `python -m src.download_imagery --season` agains
 
 Then run `notebooks/02_ndvi_processing.ipynb` for the visual comparison and checks below.
 
+After seasonal downloads, `python -m src.process_ndvi --season` processes all successful in-season manifest entries. The pilot notebook continues to use only the four configured analysis dates. A fully masked scene has a null median and still produces a mask and an NDVI raster. The summary is checkpointed after each date. Re-running verifies source and output checksums, inventory, grid and processing settings. Use `--force` to recalculate after changes to the algorithm.
+
 ## Dates
 
 | Date | Platform / orbit | Scene cloud | Role |

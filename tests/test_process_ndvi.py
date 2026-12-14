@@ -7,7 +7,7 @@ from shapely.geometry import box
 
 from src import cloud_masking as cm
 from src.download_imagery import sha256
-from src.process_ndvi import process_date
+from src.process_ndvi import process_date, processing_key, unchanged
 
 CRS = "EPSG:32615"
 TRANSFORM = from_origin(0, 100, 10, 10)   # 10 x 10 pixels covering x 0-100, y 0-100
@@ -97,4 +97,41 @@ def test_refuses_source_files_that_changed(observation):
     root, entry = observation
     (root / "raw/q.tif").write_bytes(b"tampered")
     with pytest.raises(ValueError, match="checksum"):
+        run(observation)
+
+
+def test_fully_cloudy_observation_keeps_mask_and_null_summary(observation):
+    root, entry = observation
+    path = root / "raw/q.tif"
+    with rasterio.open(path, "r+") as dst:
+        dst.write(np.full((10, 10), 9, dtype="uint8"), 1)
+    entry["files"]["quality"]["sha256"] = sha256(path)
+    record = run(observation)
+    assert record["field_reasons"]["cloud_or_shadow"] == 100
+    assert record["field_ndvi"]["median"] is None
+    with rasterio.open(root / record["files"]["ndvi"]["path"]) as src:
+        assert np.isnan(src.read(1)).all()
+
+
+def test_resume_requires_same_parameters_inventory_and_checksums(observation):
+    root, entry = observation
+    record = run(observation)
+    entry["grid"] = {"crs": CRS}
+    key = processing_key(entry, PROJECT, "inventory")
+    record["processing_key"] = key
+    assert unchanged(record, entry, key, root)
+    changed = {**PROJECT, "ndvi": {"min_denominator": 0.1}}
+    assert processing_key(entry, changed, "inventory") != key
+    assert processing_key(entry, PROJECT, "new inventory") != key
+    (root / record["files"]["mask"]["path"]).write_bytes(b"bad mask")
+    assert not unchanged(record, entry, key, root)
+
+
+def test_refuses_shifted_quality_grid(observation):
+    root, entry = observation
+    path = root / "raw/q.tif"
+    with rasterio.open(path, "r+") as dst:
+        dst.transform = from_origin(10, 100, 10, 10)
+    entry["files"]["quality"]["sha256"] = sha256(path)
+    with pytest.raises(ValueError, match="grids differ"):
         run(observation)
