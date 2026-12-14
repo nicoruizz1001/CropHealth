@@ -176,3 +176,48 @@ Each NDVI and mask raster keeps the Phase 3 grid, CRS and transform and is tagge
 - Pilot 1 is only 19% valid on 2025-08-01 and will be rejected as an unreliable field/date observation in Phase 5. Pilot 3's non-corn western notch is visible on the bare-soil dates (see Known limitations). Pilot 4 shows within-field patchiness in September.
 
 Figures: `results/ndvi_overview_dates.png`, `results/ndvi_pilot1_dates.png`, `results/ndvi_pilots_dates.png`, `results/ndvi_field_trajectories.png`.
+
+# Phase 5 field observations and time series
+
+## Reproduce
+
+From the repository root with the project environment active, first run field selection and the four Phase 4 pilot dates. Then run the following commands. The pilot tables are separate under `data/processed/pilot/`.
+
+```powershell
+python -m src.field_aggregation --pilot
+# After reviewing the pilot, refresh the complete catalog and resume the season.
+python -m src.catalog
+python -m src.download_imagery --season
+python -m src.process_ndvi --season
+python -m src.field_aggregation
+```
+
+Run `notebooks/03_time_series_eda.ipynb` to reproduce the plots, daily coverage CSV and independent pilot check. The notebook runs offline using the local inventory, imagery, masks and Parquet tables. Large data files remain local and ignored by Git.
+
+## How to read the tables
+
+- **Field observations** in `data/processed/field_observations.parquet` have one row per field and selected UTC acquisition date. The season run checks the selected product IDs against successful downloads. Each row carries the source product list, crop class, original area in hectares and corn fraction. Join geometry separately by `field_id`.
+- **Pixel counts** use the inset polygons reprojected from EPSG:5070 to the common EPSG:32615 grid. Rasterio includes pixel centers. The denominator includes all interior centers, even under cloud or absent imagery. The code rejects clipped fields, overlapping pixel sets and misaligned rasters. Interior counts can differ from the original CDL counts because the grids differ.
+- **Quality** requires both `minimum_valid_pixel_coverage` (0.80) and `minimum_valid_pixels` (100). The valid pixels have finite NDVI and mask code 0. Failed rows retain `low_coverage`, `too_few_pixels` or both, separated by a vertical bar. The mean, median, population standard deviation and linear 10th and 90th percentiles describe available pixels, even in rejected rows. They are null when none are available.
+- **Ten-day composites** in `data/processed/field_timeseries.parquet` span April 1–October 31 inclusive. The 22nd interval is October 28–31. Each field's composite is the median of passing acquisition medians. `observations` counts all dates and `valid_observations` counts those used. Mean and maximum valid fractions include rejected dates so cloud losses remain visible. No acquisitions gives null coverage. No passing dates gives null NDVI. No gaps are filled.
+
+**Pilot verification.** Shapely point-in-polygon tests independently reproduced pixel counts and all five statistics across 20 field/dates. Nineteen passed. On August 1 only 278 of 1,481 centers in pilot 1 were usable (18.8%). Its median remained in the diagnostics and was excluded from the composite.
+
+## 2025 results
+
+All 75 selected dates downloaded and processed successfully. The manifest records 1,596.85 Process API units, including the four pilot scenes. Across the season only 16 field pixel observations were classified as SCL 2 and excluded.
+
+| Measure | Result |
+| --- | --- |
+| Passing field observations | 2,847 of 5,925 (48.1%) |
+| Rejected observations | 971 for coverage alone, 2,107 for both thresholds |
+| Usable dates per field | 27–48, median 36 |
+| Dates with all / no fields passing | 17 / 16 |
+| Measured field periods | 1,516 of 1,738 (87.2%) |
+| Measured periods per field | 16–21, median 19 |
+
+Regional median NDVI rose from 0.195 in the first interval to a peak of 0.909 over June 30–July 9. It fell to 0.208 over October 18–27. No field passed in the four-day final interval. The 222 missing field periods include all 79 fields in that interval. Cloud losses vary by date, so regional medians sometimes represent different subsets of fields.
+
+**Imagery review.** Both extreme changes over five days or less involved July 17. Sample rank 46 dropped from 0.907 on July 14 to 0.500 on July 17. Bright clouds visibly overlap its low-NDVI area even though the mask reports 100% valid coverage. Rank 56 rose from 0.584 on July 17 (80.2% valid) to 0.877 two days later. Cloud streaks extend beyond the masked pixels. Both observations remain in the threshold-based data. Treat these changes as likely residual cloud artifacts. A passing mask cannot confirm an unobstructed view or diagnose crop health.
+
+See the [daily coverage table](../results/season_coverage.csv), [trajectories and distributions](../results/season_ndvi.png), [coverage and peak timing](../results/season_coverage.png) and [imagery review](../results/season_jump_review.png). Contains modified Copernicus Sentinel data (2025) and USDA NASS field and crop estimates.

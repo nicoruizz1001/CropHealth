@@ -45,6 +45,7 @@ project:
     minimum_corn_fraction: 0.90
     minimum_cdl_coverage: 0.95
     minimum_valid_pixel_coverage: 0.80
+    minimum_valid_pixels: 100
   field_sample:
     maximum_count: 100
     pilot_count: 5

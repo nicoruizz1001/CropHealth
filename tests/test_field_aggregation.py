@@ -1,0 +1,114 @@
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pytest
+import rasterio
+from shapely.geometry import box
+
+from src.download_imagery import Grid, sha256
+from src.field_aggregation import check_selection, composites, interior_indices, pixel_stats, read_ndvi
+
+
+GRID = Grid("EPSG:32615", 440000, 4657000, 10, 5, 2)
+THRESHOLDS = {"minimum_valid_pixel_coverage": 0.8, "minimum_valid_pixels": 4}
+
+
+def test_season_requires_selected_products_and_successful_downloads():
+    season = {"start": "2025-04-01", "end": "2025-10-31"}
+    catalog = pd.DataFrame({"date": ["2025-04-01"] * 2, "selected": [True, False],
+                            "product_id": ["A", "B"]})
+    entry = {"status": "failed", "product_ids": ["A"]}
+    manifest = {"observations": {"2025-04-01": entry}}
+    with pytest.raises(ValueError, match="differ"):
+        check_selection(catalog, manifest, season)
+    entry["status"] = "ok"
+    assert check_selection(catalog, manifest, season) == ["2025-04-01"]
+    entry["product_ids"] = ["B"]
+    with pytest.raises(ValueError, match="Wrong product"):
+        check_selection(catalog, manifest, season)
+
+
+def test_centers_exclude_edges_and_adjacent_field_after_reprojection():
+    fields = gpd.GeoDataFrame({"field_id": ["west", "east"]}, geometry=[
+        box(440001, 4656981, 440024, 4656999), box(440026, 4656981, 440049, 4656999),
+    ], crs=GRID.crs).to_crs(5070)
+    indices = interior_indices(fields, GRID)
+    np.testing.assert_array_equal(indices["west"], [0, 1, 5, 6])
+    np.testing.assert_array_equal(indices["east"], [3, 4, 8, 9])
+    pixels = np.array([[0.1, 0.3, -1, 0.9, 0.9], [0.2, np.nan, -1, 0.9, 0.9]])
+    west = pixel_stats(pixels.flat[indices["west"]], THRESHOLDS)
+    assert west["ndvi_mean"] == pytest.approx(0.2)
+    assert west["valid_fraction"] == 0.75
+    assert west["rejection_reason"] == "low_coverage|too_few_pixels"
+
+
+def test_rejects_clipped_and_overlapping_interiors():
+    fields = gpd.GeoDataFrame({"field_id": ["a", "b"]}, geometry=[
+        box(440000, 4656980, 440040, 4657000), box(440020, 4656980, 440050, 4657000),
+    ], crs=GRID.crs)
+    with pytest.raises(ValueError, match="Overlapping"):
+        interior_indices(fields, GRID)
+    with pytest.raises(ValueError, match="Incomplete"):
+        interior_indices(fields.set_geometry(fields.buffer(1)), GRID)
+
+
+def test_exact_thresholds_and_population_statistics():
+    stats = pixel_stats(np.array([0, 0.2, 0.4, 0.6, np.nan]), THRESHOLDS)
+    assert stats["quality_pass"] and stats["rejection_reason"] is None
+    assert (stats["total_pixels"], stats["valid_pixels"], stats["valid_fraction"]) == (5, 4, 0.8)
+    assert stats["ndvi_median"] == pytest.approx(0.3)
+    assert stats["ndvi_std"] == pytest.approx(np.sqrt(0.05))
+    assert stats["ndvi_p10"] == pytest.approx(0.06)
+    assert stats["ndvi_p90"] == pytest.approx(0.54)
+
+
+@pytest.mark.parametrize("pixels, reason", [
+    ([0.1, 0.2], "too_few_pixels"), ([0.1] * 4 + [np.inf, np.nan], "low_coverage"),
+    ([np.nan] * 10, "low_coverage|too_few_pixels"), ([], "low_coverage|too_few_pixels"),
+])
+def test_coverage_includes_missing_pixels(pixels, reason):
+    stats = pixel_stats(np.array(pixels), THRESHOLDS)
+    assert not stats["quality_pass"] and stats["rejection_reason"] == reason
+    if not stats["valid_pixels"]:
+        assert np.isnan(stats["ndvi_median"])
+
+
+def test_composite_keeps_rejected_and_empty_bins_distinct():
+    data = pd.DataFrame({
+        "field_id": ["a"] * 5 + ["b"],
+        "acquisition_date": ["2025-04-01", "2025-04-06", "2025-04-10",
+                             "2025-04-11", "2025-05-02", "2025-04-10"],
+        "quality_pass": [True, False, True, False, True, True],
+        "ndvi_median": [0.2, 0.9, 0.6, 0.5, 0.7, 0.1],
+        "valid_fraction": [1, 0.1, 1, 0.3, 0.85, 1],
+    })
+    result = composites(data, "2025-04-01", "2025-05-02")
+    assert len(result) == 8
+    assert result.valid_observations.tolist() == [2, 0, 0, 1, 1, 0, 0, 0]
+    assert result.observations.tolist() == [3, 1, 0, 1, 1, 0, 0, 0]
+    assert result.ndvi_median[0] == pytest.approx(0.4)
+    assert result.mean_valid_fraction[0] == pytest.approx(0.7)
+    assert result.ndvi_median[1:3].isna().all()
+    assert result.max_valid_fraction[1] == 0.3 and pd.isna(result.max_valid_fraction[2])
+    assert result.period_start[3] == pd.Timestamp("2025-05-01")
+    assert result.period_end[3] == pd.Timestamp("2025-05-02")
+    with pytest.raises(ValueError, match="Duplicate"):
+        composites(pd.concat([data, data]), "2025-04-01", "2025-05-02")
+    with pytest.raises(ValueError, match="outside"):
+        composites(data, "2025-04-01", "2025-05-01")
+
+
+def test_refuses_misaligned_or_inconsistent_quality_mask(tmp_path):
+    record = {"date": "2025-04-01", "product_ids": ["P"], "files": {}}
+    for name, description, dtype in (("ndvi", "NDVI", "float32"), ("mask", "mask_reason", "uint8")):
+        path = tmp_path / f"{name}.tif"
+        with rasterio.open(path, "w", driver="GTiff", count=1, width=5, height=2,
+                           dtype=dtype, crs=GRID.crs, transform=GRID.transform) as dst:
+            dst.write(np.ones((2, 5), dtype=dtype), 1)
+            dst.descriptions = (description,)
+            dst.update_tags(acquisition_date=record["date"], product_ids="P")
+        record["files"][name] = {"path": path.name, "sha256": sha256(path)}
+    with pytest.raises(ValueError, match="disagree"):
+        read_ndvi(record, GRID, tmp_path)
+    with pytest.raises(ValueError, match="Misaligned"):
+        read_ndvi(record, Grid(GRID.crs, GRID.left + 10, GRID.top, 10, 5, 2), tmp_path)
