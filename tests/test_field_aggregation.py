@@ -6,7 +6,9 @@ import rasterio
 from shapely.geometry import box
 
 from src.download_imagery import Grid, sha256
-from src.field_aggregation import check_selection, composites, interior_indices, pixel_stats, read_ndvi
+from src.field_aggregation import (
+    check_selection, composites, flag_temporal_dips, interior_indices, pixel_stats, read_ndvi,
+)
 
 
 GRID = Grid("EPSG:32615", 440000, 4657000, 10, 5, 2)
@@ -112,3 +114,42 @@ def test_refuses_misaligned_or_inconsistent_quality_mask(tmp_path):
         read_ndvi(record, GRID, tmp_path)
     with pytest.raises(ValueError, match="Misaligned"):
         read_ndvi(record, Grid(GRID.crs, GRID.left + 10, GRID.top, 10, 5, 2), tmp_path)
+
+
+DIPS = {"temporal_dip_drop": 0.1, "temporal_dip_window_days": 10}
+
+
+def series(dates, medians, passes=None):
+    return pd.DataFrame({
+        "field_id": ["a"] * len(dates), "acquisition_date": pd.to_datetime(dates),
+        "ndvi_median": medians, "quality_pass": passes or [True] * len(dates),
+        "valid_fraction": [1.0] * len(dates),
+    })
+
+
+def test_flags_short_dip_between_close_passing_neighbours():
+    data = series(["2025-07-14", "2025-07-17", "2025-07-19", "2025-07-24"],
+                  [0.90, 0.50, 0.92, 0.91])
+    assert flag_temporal_dips(data, DIPS).tolist() == [False, True, False, False]
+
+
+def test_dip_rules_need_drop_close_neighbours_and_passing_rows():
+    # Drop of exactly 0.1 is not flagged; neither is a dip whose neighbour is too far away.
+    assert not flag_temporal_dips(series(["2025-07-01", "2025-07-05", "2025-07-10"],
+                                         [0.9, 0.8, 0.95]), DIPS).any()
+    assert not flag_temporal_dips(series(["2025-07-01", "2025-07-12", "2025-07-15"],
+                                         [0.9, 0.5, 0.9]), DIPS).any()
+    # A rejected row is never flagged and is not used as a neighbour.
+    data = series(["2025-07-01", "2025-07-03", "2025-07-05", "2025-07-07"],
+                  [0.9, 0.1, 0.5, 0.9], [True, False, True, True])
+    assert flag_temporal_dips(data, DIPS).tolist() == [False, False, True, False]
+    # Endpoints have only one neighbour and are never flagged.
+    assert not flag_temporal_dips(series(["2025-07-01", "2025-07-03"], [0.5, 0.9]), DIPS).any()
+
+
+def test_composite_excludes_flagged_dips_but_counts_them():
+    data = series(["2025-07-01", "2025-07-03", "2025-07-05"], [0.9, 0.5, 0.8])
+    data["temporal_dip"] = [False, True, False]
+    result = composites(data, "2025-07-01", "2025-07-05")
+    assert result.ndvi_median[0] == pytest.approx(0.85)
+    assert (result.valid_observations[0], result.flagged_observations[0]) == (2, 1)

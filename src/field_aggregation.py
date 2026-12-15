@@ -11,7 +11,9 @@ import rasterio
 from src.catalog import CATALOG_TABLE
 from src.download_imagery import Grid, load_manifest, sha256
 from src.field_selection import PROCESSED, ROOT, read_project
-from src.process_ndvi import SUMMARY, downloaded_dates, field_pixels, processing_key
+from src.process_ndvi import (
+    SUMMARY, code_version, downloaded_dates, field_pixels, processing_key,
+)
 
 
 def interior_indices(fields, grid):
@@ -80,6 +82,30 @@ def aggregate(fields, records, grid, thresholds):
     return pd.DataFrame(rows)
 
 
+def flag_temporal_dips(observations, thresholds):
+    """Flag passing medians that drop sharply below both nearest passing neighbours.
+
+    Masked clouds and haze that SCL misses pull a field median down for a single date, after
+    which NDVI recovers. Crop growth or senescence cannot fall and recover by more than
+    ``temporal_dip_drop`` within ``temporal_dip_window_days`` on each side, so such dips are
+    treated as likely artifacts. Rejected rows are never flagged and are not used as
+    neighbours; the first and last passing dates of a field cannot be flagged.
+    """
+    drop, window = thresholds["temporal_dip_drop"], thresholds["temporal_dip_window_days"]
+    flags = pd.Series(False, index=observations.index)
+    passing = observations[observations.quality_pass.astype(bool)]
+    passing = passing.sort_values(["field_id", "acquisition_date"])
+    for _, group in passing.groupby("field_id"):
+        dates = pd.to_datetime(group.acquisition_date)
+        medians = group.ndvi_median
+        before, after = medians.shift(1), medians.shift(-1)
+        close = ((dates - dates.shift(1)).dt.days <= window) & \
+                ((dates.shift(-1) - dates).dt.days <= window)
+        dip = close & (medians < before - drop) & (medians < after - drop)
+        flags[group.index[dip.to_numpy()]] = True
+    return flags
+
+
 def composites(observations, start, end):
     """Include empty periods and clip the final inclusive end to the season."""
     start, end = pd.Timestamp(start), pd.Timestamp(end)
@@ -91,16 +117,18 @@ def composites(observations, start, end):
     if data.duplicated(["field_id", "acquisition_date"]).any():
         raise ValueError("Duplicate field/date after catalog selection.")
     data["period_start"] = start + pd.to_timedelta((dates - start).dt.days // 10 * 10, unit="D")
-    data["usable"] = data.ndvi_median.where(data.quality_pass)
+    if "temporal_dip" not in data:
+        data["temporal_dip"] = False
+    data["usable"] = data.ndvi_median.where(data.quality_pass & ~data.temporal_dip)
     keys = ["field_id", "period_start"]
     periods = pd.date_range(start, end, freq="10D")
     index = pd.MultiIndex.from_product([data.field_id.unique(), periods], names=keys)
     result = data.groupby(keys).agg(
         ndvi_median=("usable", "median"), valid_observations=("usable", "count"),
-        observations=("quality_pass", "size"), mean_valid_fraction=("valid_fraction", "mean"),
+        observations=("quality_pass", "size"), flagged_observations=("temporal_dip", "sum"), mean_valid_fraction=("valid_fraction", "mean"),
         max_valid_fraction=("valid_fraction", "max"),
     ).reindex(index).reset_index()
-    for col in ("observations", "valid_observations"):
+    for col in ("observations", "valid_observations", "flagged_observations"):
         result[col] = result[col].fillna(0).astype(int)
     result.insert(2, "period_end", (result.period_start + pd.Timedelta(days=9)).clip(upper=end))
     return result
@@ -128,6 +156,8 @@ def main(argv=None):
     project = read_project()
     fields = gpd.read_file(PROCESSED / "fields.gpkg", layer="interior")
     manifest = load_manifest()
+    if not SUMMARY.exists():
+        raise SystemExit("No NDVI summary. Run src.process_ndvi.")
     summary = json.loads(SUMMARY.read_text(encoding="utf-8"))
     season = project["season"]
     if args.pilot:
@@ -138,14 +168,17 @@ def main(argv=None):
     if not dates:
         raise SystemExit("No downloaded acquisitions in season.")
     inventory_hash = sha256(PROCESSED / "fields.gpkg")
+    code_hash = code_version()
     for date in dates:
         source = manifest["observations"].get(date, {})
         if (date not in summary or summary[date]["date"] != date or source.get("status") != "ok"
-                or summary[date].get("processing_key") != processing_key(source, project, inventory_hash)
+                or summary[date].get("processing_key") != processing_key(source, project, inventory_hash, code_hash)
                 or summary[date]["product_ids"] != source["product_ids"]):
             raise SystemExit(f"Missing or stale NDVI for {date}. Run src.process_ndvi.")
     observations = aggregate(fields, [summary[d] for d in dates], Grid(**manifest["grid"]),
                              project["thresholds"])
+    observations["temporal_dip"] = flag_temporal_dips(observations, project["thresholds"])
+    print(f"{observations.temporal_dip.sum()} passing field/dates flagged as temporal dips")
     series = composites(observations, **season)
     output = PROCESSED / "pilot" if args.pilot else PROCESSED
     output.mkdir(exist_ok=True)

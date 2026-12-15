@@ -7,7 +7,7 @@ from shapely.geometry import box
 
 from src import cloud_masking as cm
 from src.download_imagery import sha256
-from src.process_ndvi import process_date, processing_key, unchanged
+from src.process_ndvi import code_version, process_date, processing_key, unchanged
 
 CRS = "EPSG:32615"
 TRANSFORM = from_origin(0, 100, 10, 10)   # 10 x 10 pixels covering x 0-100, y 0-100
@@ -135,3 +135,19 @@ def test_refuses_shifted_quality_grid(observation):
     entry["files"]["quality"]["sha256"] = sha256(path)
     with pytest.raises(ValueError, match="grids differ"):
         run(observation)
+
+
+def test_processing_key_tracks_code_version(observation):
+    _, entry = observation
+    entry["grid"] = {"crs": CRS}
+    base = processing_key(entry, PROJECT, "inventory", code_hash="a")
+    assert processing_key(entry, PROJECT, "inventory", code_hash="b") != base
+
+
+def test_code_version_ignores_line_endings(tmp_path):
+    unix, windows = tmp_path / "unix.py", tmp_path / "windows.py"
+    unix.write_bytes(b"x = 1\ny = 2\n")
+    windows.write_bytes(b"x = 1\r\ny = 2\r\n")
+    assert code_version([unix]) == code_version([windows])
+    unix.write_bytes(b"x = 1\ny = 3\n")
+    assert code_version([unix]) != code_version([windows])

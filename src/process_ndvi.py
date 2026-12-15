@@ -12,8 +12,10 @@ interiors, in ``ndvi_summary.json``.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -23,6 +25,7 @@ from rasterio.transform import array_bounds
 from shapely.geometry import box
 
 from src import cloud_masking as cm
+from src import vegetation_indices
 from src.download_imagery import Grid, load_manifest, request_hash, sha256
 from src.field_selection import PROCESSED, ROOT, read_project
 from src.vegetation_indices import compute_ndvi
@@ -30,6 +33,19 @@ from src.vegetation_indices import compute_ndvi
 OUTPUT_DIR = ROOT / "data/interim/ndvi"
 SUMMARY = OUTPUT_DIR / "ndvi_summary.json"
 SENSITIVITY_BUFFERS = (0, 1, 2, 3)
+# Source files whose logic determines the NDVI and mask rasters and the per-date summary.
+CODE_FILES = (Path(cm.__file__), Path(vegetation_indices.__file__), Path(__file__))
+
+
+def code_version(paths=CODE_FILES):
+    """Hash processing source code so cached outputs refresh after an algorithm change.
+
+    Line endings are normalized so a Windows and a Unix checkout give the same hash.
+    """
+    digest = hashlib.sha256()
+    for path in paths:
+        digest.update(Path(path).read_bytes().replace(b"\r\n", b"\n"))
+    return digest.hexdigest()
 
 
 def read_observation(entry, root=ROOT):
@@ -172,9 +188,10 @@ def downloaded_dates(manifest, season):
                   if season["start"] <= d <= season["end"] and e["status"] == "ok")
 
 
-def processing_key(entry, project, inventory_hash):
-    """Invalidate cached imagery summaries when inputs or processing parameters change."""
+def processing_key(entry, project, inventory_hash, code_hash=None):
+    """Invalidate cached imagery summaries when inputs, parameters or processing code change."""
     return request_hash({
+        "code": code_hash or code_version(),
         "source": entry["files"], "grid": entry["grid"], "product_ids": entry["product_ids"],
         "inventory": inventory_hash, "masking": project["masking"], "ndvi": project["ndvi"],
         "buffers": SENSITIVITY_BUFFERS,
@@ -212,6 +229,7 @@ def main(argv=None):
         raise SystemExit("No downloaded observations. Run src.download_imagery.")
     interiors = gpd.read_file(PROCESSED / "fields.gpkg", layer="interior")
     inventory_hash = sha256(PROCESSED / "fields.gpkg")
+    code_hash = code_version()
     grid = Grid(**manifest["grid"])
     field_grid = field_pixels(interiors.to_crs(grid.crs), (grid.height, grid.width), grid.transform)
     summary = json.loads(SUMMARY.read_text(encoding="utf-8")) if SUMMARY.exists() else {}
@@ -226,7 +244,7 @@ def main(argv=None):
         try:
             if entry["grid"] != manifest["grid"]:
                 raise ValueError("Observation is not on the common analysis grid.")
-            key = processing_key(entry, project, inventory_hash)
+            key = processing_key(entry, project, inventory_hash, code_hash)
             if not args.force and unchanged(summary.get(date, {}), entry, key):
                 print(f"{date}: cached, unchanged")
                 continue
