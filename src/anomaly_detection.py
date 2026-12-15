@@ -21,12 +21,15 @@ def alert_key(project, processed):
     })
 
 
-def peer_stats(values, rules):
-    """Input is one period in field order. Missing targets still have a peer pool."""
+def peer_stats(values, rules, reference_mask=None):
+    """Score every target against measured reference fields in the same period."""
+    eligible = np.isfinite(values)
+    if reference_mask is not None:
+        eligible &= reference_mask
+    indices = np.flatnonzero(eligible)
     rows = []
     for i, value in enumerate(values):
-        peers = np.delete(values, i)
-        peers = peers[np.isfinite(peers)]
+        peers = values[indices[indices != i]]
         median = mad = anomaly = z = np.nan
         if len(peers) >= rules["minimum_peers"]:
             median = np.median(peers)
@@ -46,7 +49,15 @@ def peer_stats(values, rules):
     return rows
 
 
-def detect(series, rules):
+def season_stage(data, rules):
+    """Assign whole composites by the midpoint of their inclusive date range."""
+    start, end = pd.Timestamp(rules["active_start"]), pd.Timestamp(rules["active_end"])
+    mid = data.period_start + (data.period_end - data.period_start) / 2
+    return np.select([mid < start, mid >= end + pd.Timedelta(days=1)],
+                     ["early", "late"], default="active")
+
+
+def detect(series, rules, *, reference_fields=None):
     """Keep all periods and break alert streaks at every gap or ineligible row."""
     start, end = pd.Timestamp(rules["active_start"]), pd.Timestamp(rules["active_end"])
     if (start > end or rules["minimum_peers"] < 1 or rules["mad_floor"] < 0
@@ -66,19 +77,20 @@ def detect(series, rules):
     data = data.sort_values(["period_start", "field_id"]).reset_index(drop=True)
     stats = []
     for _, group in data.groupby("period_start", sort=False):
-        stats.extend(peer_stats(group.ndvi_median.to_numpy(dtype=float), rules))
+        mask = None if reference_fields is None else group.field_id.isin(reference_fields).to_numpy()
+        stats.extend(peer_stats(group.ndvi_median.to_numpy(dtype=float), rules, mask))
     columns = ["peer_count", "peer_median", "mad", "anomaly", "robust_z", "quality_status"]
     data[columns] = pd.DataFrame(stats, columns=columns)
-    mid = data.period_start + (data.period_end - data.period_start) / 2
-    data["season_stage"] = np.select(
-        [mid < start, mid >= end + pd.Timedelta(days=1)], ["early", "late"], default="active"
-    )
+    data["season_stage"] = season_stage(data, rules)
     data["below_thresholds"] = ((data.anomaly <= rules["anomaly_threshold"])
                                 & (data.robust_z <= rules["robust_z_threshold"]))
     data = data.sort_values(keys).reset_index(drop=True)
     active = data.season_stage == "active"
     hit = active & data.below_thresholds
     consecutive = data.groupby("field_id").period_start.diff().eq(TEN_DAYS)
+    if "split" in data:
+        # A warning in training or validation cannot start a held-out episode.
+        consecutive &= data.split.eq(data.split.shift())
     # Start a new run after a miss, a missing period, or a change of field.
     runs = (~consecutive | ~hit.shift(fill_value=False)).cumsum()
     data["persistence"] = hit.groupby(runs).cumsum().where(hit, 0)

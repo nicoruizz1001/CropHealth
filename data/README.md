@@ -273,3 +273,52 @@ For comparison, the report randomly sampled three fields scored normal in every 
 **[August watch](../results/alert_review_20250819.png).** Field 8 fell from 0.850 to 0.406. All three retained acquisitions show broad browning with greener strips inside the boundary and 100% valid coverage. Early maturity or harvest timing could contribute. The next two periods lack measurements, so persistence remains unknown. No independent crop health labels were available for this review.
 
 Contains modified Copernicus Sentinel data (2025) and USDA NASS field and crop estimates.
+
+# Phase 7.1–7.3 benchmark protocol and period-end data
+
+Run `python -m src.benchmark` offline after Phase 5. It reads the 2025 inventory and field observations, writes separate Parquet files under `data/processed/benchmark/` and records the [split plan](../results/benchmark_splits.json) and [candidate counts](../results/benchmark_counts.csv). The JSON includes exact field IDs and dates, seed, thresholds and SHA-256 hashes of the inputs. Keep this split fixed across methods and preserve the plan with any later evaluation.
+
+## Comparison defined before training
+
+Test whether Isolation Forest finds more injected NDVI declines than the Phase 6 rule at a comparable review workload. Use the same eligible rows, same-period development peers excluding the target, minimum peer count, MAD safeguards and persistence rule for both methods. Recompute the statistical baseline on the period-end data in step 7.4. The retrospective Phase 6 alert file uses different inputs.
+
+1. Fit preprocessing and the model only on training rows. Use validation alone to choose the model and cutoff. Compare the share of unmodified validation rows flagged for review by either a watch or a persistent alert. Choose the ML cutoff closest to the statistical rule's workload, favoring fewer alerts on ties. If the rule produces zero validation alerts, report that calibration is limited and show the workload alongside detection results. Freeze settings before either test. Never use reserved fields as reference peers or for tuning.
+2. In step 7.5, pair each original eligible trajectory with a copy where one target drops by 0.05, 0.10 or 0.20 NDVI for one, two or three consecutive measured periods. Use separate copies for each start and magnitude. Recompute downstream features. Never bridge gaps, cross split boundaries or fit on injections. Keep training data, real alerts and dashboard data separate. Use only common eligible windows and report exclusions by reason.
+3. Count each event once per method and endpoint. Measure first warning (any qualifying negative period) and persistence (two consecutive qualifying periods starting within the event) separately. A one-period event cannot establish persistence. Score detections through the last injected period. Divide detected events by evaluable events for each magnitude and duration. Record delay from onset in ten-day steps, with zero for an immediate warning. Report misses separately.
+4. Report the same endpoints on paired originals, how many paired originals already triggered, and newly detected events among previously unflagged pairs. Count each unmodified field period once for workload. Report the two holdouts separately. Overlapping windows share data. Synthetic detection rates and unmodified alert rates cannot establish actual disease detection accuracy.
+
+## Splits and measured windows
+
+Sample 16 of 79 sorted field IDs without replacement using NumPy's default generator and seed 42. Reserve these fields across all dates. Assign the other 63 fields by the Phase 6 midpoint calendar. The `split` column identifies the role of each row. `context` rows outside active growth may supply earlier history only. The `reserved_field` flag applies even to context rows.
+
+| Split | 2025 dates inclusive | Fields | Measured / total | Two-period windows | Three-period windows |
+| --- | --- | ---: | ---: | ---: | ---: |
+| train | May 31–July 19 | 63 | 315 / 315 | 252 | 189 |
+| validation | July 20–August 8 | 63 | 108 / 126 | 45 | 0 |
+| time_test | August 9–28 | 63 | 126 / 126 | 63 | 0 |
+| field_test | May 31–August 28 | 16 | 139 / 144 | 118 | 97 |
+
+These counts require measured composites after quality filtering. Peer and feature checks in later steps may reduce them. Training counts describe data availability only. The August holdout checks later dates. The reserved fields test transfer across fields during the same season, including dates seen in training. Only the field holdout can evaluate three-period declines. Neither holdout establishes performance in a new year.
+
+## What was available at each cutoff
+
+The benchmark rebuilds `field_observations.parquet` from acquisition statistics and discards the retrospective dip flags. At each inclusive period end, it checks for passing neighbours using dates through that day, including up to ten days of prior history. It records new dip flags only for the closing period. The separate `field_timeseries.parquet` uses those flags and retains gaps. A recovery in the next period cannot revise an earlier median.
+
+Only two of 15 retrospective dips had a confirming recovery by their cutoff. Both occurred July 17 and recovered July 19. Retaining the other 13 observations changes 11 training composites, one validation composite and one reserved-field composite. This leaves more potential cloud artifacts in the experiment. Acquisition date stands in for imagery availability, and the USDA field inventory remains retrospective.
+
+The cutoff regression test changes later imagery-derived observations and compares earlier composites, lagged changes, robust Z-scores and a fixed linear test score. Repeat this check with the actual fitted model once it exists in step 7.7.
+
+## Phase 7.4 statistical baseline
+
+Run `python -m src.benchmark` then `python -m src.benchmark_baseline` with the Phase 6 alerts available for comparison. The second command verifies the saved composite hash, split labels, source inputs, quality settings and baseline rules. It writes `data/processed/benchmark/field_alerts.parquet` separately from the retrospective alerts. Use its peer statistics for the later model comparison.
+
+Each target uses measured development fields in its own period. Excluding the target leaves at most 62 peers for a development field and 63 for a reserved field. Reserved fields never contribute to the reference distribution. The Phase 6 minimum of 15 peers, MAD floor of 0.001 and both negative thresholds apply. Persistence resets across missing or unscorable periods and between development splits. Reserved fields have one continuous active-season test window.
+
+The [split summary](../results/benchmark_baseline.csv) counts field periods. Of 711 active rows, 688 scored and 23 lacked a measurement. The smallest active peer pool contained 44 fields. None of the 108 scored validation rows triggered a watch or persistent alert. Matching that zero workload alone cannot distinguish useful model cutoffs. Report this limitation alongside synthetic detection and workload in step 7.8.
+
+The [episode comparison](../results/benchmark_episodes.csv) matches by field and exact start and end dates. All five June 10–29 persistent episodes kept their rank order (4, 6, 52, 67, 41). Fields 6 and 41 belong to the reserved group. The remaining three belong to training. All 14 original single-period watches remained, and two more appeared.
+
+- Field 29, June 10–19. The peer median rose from 0.827780 to 0.833449. The field median stayed at 0.682868. Its anomaly crossed the −0.15 threshold from −0.144912 to −0.150581.
+- Field 51, July 10–19. The July 17 dip could only be confirmed after the cutoff. Retaining that observation lowered the composite from 0.901229 to 0.700859, producing an anomaly of −0.201050. Residual cloud is a possible explanation.
+
+The 21 watch rows include the first period of each of the five persistent episodes. This leaves 16 single-period episodes. The agreement on the five persistent cases measures sensitivity to these processing choices and does not establish crop health.

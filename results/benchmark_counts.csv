@@ -1,0 +1,5 @@
+split,fields,periods,rows,measured,windows_1,windows_2,windows_3
+train,63,5,315,315,315,252,189
+validation,63,2,126,108,108,45,0
+time_test,63,2,126,126,126,63,0
+field_test,16,9,144,139,139,118,97
