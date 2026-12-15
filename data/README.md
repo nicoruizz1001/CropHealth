@@ -222,3 +222,54 @@ Regional median NDVI rose from 0.195 in the first interval to a peak of 0.909 ov
 **Imagery review.** Both extreme changes over five days or less involved July 17. Sample rank 46 dropped from 0.907 on July 14 to 0.500 on July 17. Bright clouds visibly overlap its low-NDVI area even though the mask reports 100% valid coverage. Rank 56 rose from 0.584 on July 17 (80.2% valid) to 0.877 two days later. Cloud streaks extend beyond the masked pixels. Both are flagged as temporal dips. Across the season 15 passing field/dates are flagged: 7 on July 17, 3 each on June 27 and July 19, and one each on July 9 and July 29. Excluding them changes 15 field periods (by up to 0.20) and two regional-median periods, and empties none. Undetected artifacts can remain, so a passing mask still cannot confirm an unobstructed view or diagnose crop health.
 
 See the [daily coverage table](../results/season_coverage.csv), [trajectories and distributions](../results/season_ndvi.png), [coverage and peak timing](../results/season_coverage.png) and [imagery review](../results/season_jump_review.png). Contains modified Copernicus Sentinel data (2025) and USDA NASS field and crop estimates.
+
+# Phase 6 peer comparisons and alerts
+
+Five fields had unusually low NDVI relative to other corn fields in both June 10–19 and June 20–29. All five were greening up. The [field trajectories](../results/anomaly_trajectories.png) show why later development is a plausible explanation.
+
+## Reproduce offline
+
+Run these commands from the repository root after Phase 5 with the project environment active.
+
+```powershell
+python -m src.anomaly_detection
+python -m src.anomaly_report
+```
+
+The first command uses the field inventory and ten-day time series. It writes all 1,738 field periods to `data/processed/field_alerts.parquet` and one row per episode to [ranked_alerts.csv](../results/ranked_alerts.csv). The second uses the local field interiors, observations, manifest, source imagery, NDVI rasters and masks to reproduce the figures. Field numbers in figures refer to `sample_rank`. Use `field_id` to join tables.
+
+The alert Parquet metadata stores a SHA-256 hash covering the anomaly rules, thresholds, crop, season, field inventory (`fields.parquet` and `fields.gpkg`), observations and ten-day time series. The report checks this hash before rendering and rejects older files without it. After changing upstream thresholds, regenerate the affected inputs first. Then rerun both commands above. The check compares the current files with those present at detection time and does not verify individual source rasters.
+
+The figures show up to five persistent fields, the highest-ranked watch from a field with no persistent episode, and up to three randomly sampled fields with normal scores throughout the active season. The report renders in a temporary directory before replacing figures. A successful run removes obsolete `alert_review_YYYYMMDD.png` files, including all dated reviews when there are no episodes.
+
+## How to interpret a row
+
+Each field has one vote. For each period, exclude the target and take all other measured corn fields in the compact Ames study area. The table retains the Phase 5 measurements and coverage columns. The additional columns use the `anomaly_detection` settings in [project.yaml](../config/project.yaml).
+
+- `peer_count` counts measured peers. At least 15 are required to report `peer_median` and `mad`, the median absolute deviation of peers from their median. A missing target can still have a baseline.
+- `anomaly` is observed `ndvi_median` minus `peer_median`, in NDVI units. `robust_z` is 0.67449 × anomaly / MAD. A provisional MAD floor of 0.001 avoids dividing by tiny spreads. At or below the floor, the raw difference remains available and the score is null. The smallest measured MAD this season exceeded 0.006.
+- `quality_status` records missing observation, insufficient peers, unstable MAD or ok. Unscorable rows have `alert_status` of insufficient data. A scored period outside the active window is marked outside window.
+- `season_stage` uses the midpoint of the inclusive period. Midpoints in June through August qualify, so May 31–June 9 is active and August 29–September 7 is late. `below_thresholds` records whether both provisional limits hold in any stage (anomaly ≤ −0.15 and robust Z ≤ −2).
+- During active growth a qualifying period starts a watch. The second consecutive qualifying period starts a persistent negative anomaly. `persistence` counts periods so far, including the first watch. A normal, unavailable, omitted or out-of-window period breaks the streak. Phase 5 uses later observations to screen temporal dips, so this analysis is retrospective.
+
+The ranking groups each streak into one episode, including its initial watch. Persistent episodes come first. Within each class, larger `cumulative_deficit` (sum of peer minus field NDVI across the streak) ranks higher, then longer duration, field ID and start date. `worst_anomaly` gives the most negative single difference. These measures prioritize inspection and cannot identify a cause or estimate disease probability.
+
+## 2025 results and visual review
+
+| Period group | Scored | Unavailable | Met both thresholds |
+| --- | ---: | ---: | ---: |
+| Early | 436 | 38 | 0 |
+| Active | 688 | 23 | 24 |
+| Late | 392 | 161 | 0 |
+
+The [nine active period maps](../results/anomaly_map.png) show the 23 missing observations in gray on July 20–29. Twelve fields entered watch on June 10–19, each based on June 19 alone. Five persisted for the next period using two or three observations each. Seven more watches started August 19–28, the last active period. That gives 19 episodes, including 14 single-period watches. The early minimum difference was −0.070. Late differences reached −0.274, but none also met the robust Z limit.
+
+**[June imagery and masks](../results/alert_review_20250610.png).** The five persistent fields in rank order were 4, 6, 52, 67 and 41. All had 100% valid interiors June 19 and 22. On those dates the low values extend across the fields. Field 4 rose from 0.350 to 0.497 across the two composites against peer medians of 0.828 and 0.885. Its cloudy June 27 observation had only 24% coverage and was excluded. By July 10–19 all five measured 0.871–0.903. Later planting or emergence could explain this pattern.
+
+Fields 6, 52 and 67 cluster in the east. Shared local conditions or management could influence all three. The irregular edges of 6 and 67 and the narrow extension of 41 leave some uncertainty about mixed pixels. Cloud edges near 6 and 67 on June 27 could affect even retained observations. The clear earlier views argue against cloud alone explaining the full pattern. A decline shared across the whole area could escape the peer comparison.
+
+For comparison, the report randomly sampled three fields scored normal in every active period, using seed 42. Fields 73, 46 and 47 had June 19 medians of 0.829, 0.744 and 0.848. All showed greener interiors than the five persistent fields. Field 47 lost both June 26 and 27 to poor coverage. A small bright patch in 46 on June 26 coincides with lower local NDVI despite a passing mask. Normal scores do not guarantee clear imagery or healthy crops.
+
+**[August watch](../results/alert_review_20250819.png).** Field 8 fell from 0.850 to 0.406. All three retained acquisitions show broad browning with greener strips inside the boundary and 100% valid coverage. Early maturity or harvest timing could contribute. The next two periods lack measurements, so persistence remains unknown. No independent crop health labels were available for this review.
+
+Contains modified Copernicus Sentinel data (2025) and USDA NASS field and crop estimates.

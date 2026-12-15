@@ -1,0 +1,132 @@
+"""Compare each field with the other selected corn fields in its ten-day period."""
+
+import numpy as np
+import pandas as pd
+
+from src.download_imagery import request_hash, sha256
+from src.field_selection import PROCESSED, RESULTS, read_project
+
+PERSISTENT = "persistent negative anomaly"
+TEN_DAYS = pd.Timedelta(days=10)
+
+
+def alert_key(project, processed):
+    """Bind scores to the settings, inventory and Phase 5 tables used across both commands."""
+    inputs = ("fields.parquet", "fields.gpkg", "field_timeseries.parquet",
+              "field_observations.parquet")
+    return request_hash({
+        "settings": {name: project[name] for name in
+                     ("anomaly_detection", "thresholds", "crop", "season")},
+        "files": {name: sha256(processed / name) for name in inputs},
+    })
+
+
+def peer_stats(values, rules):
+    """Input is one period in field order. Missing targets still have a peer pool."""
+    rows = []
+    for i, value in enumerate(values):
+        peers = np.delete(values, i)
+        peers = peers[np.isfinite(peers)]
+        median = mad = anomaly = z = np.nan
+        if len(peers) >= rules["minimum_peers"]:
+            median = np.median(peers)
+            mad = np.median(np.abs(peers - median))
+            anomaly = value - median
+            if mad > rules["mad_floor"]:
+                z = 0.67449 * anomaly / mad
+        if np.isnan(value):
+            quality = "missing observation"
+        elif np.isnan(median):
+            quality = "insufficient peers"
+        elif np.isnan(z):
+            quality = "unstable MAD"
+        else:
+            quality = "ok"
+        rows.append((len(peers), median, mad, anomaly, z, quality))
+    return rows
+
+
+def detect(series, rules):
+    """Keep all periods and break alert streaks at every gap or ineligible row."""
+    start, end = pd.Timestamp(rules["active_start"]), pd.Timestamp(rules["active_end"])
+    if (start > end or rules["minimum_peers"] < 1 or rules["mad_floor"] < 0
+            or rules["persistent_periods"] < 2):
+        raise ValueError("Invalid anomaly detection settings.")
+    keys = ["field_id", "period_start"]
+    data = series.copy()
+    for column in ("period_start", "period_end"):
+        data[column] = pd.to_datetime(data[column])
+    if (data.empty or data[keys + ["period_end"]].isna().any().any()
+            or data.duplicated(keys).any()):
+        raise ValueError("Expected unique, non-null field/period keys and period ends.")
+    if (data.groupby("period_start").period_end.nunique() != 1).any():
+        raise ValueError("Fields must share the same period boundaries.")
+    if (data.ndvi_median.dropna().abs() > 1).any():
+        raise ValueError("NDVI must be within [-1, 1].")
+    data = data.sort_values(["period_start", "field_id"]).reset_index(drop=True)
+    stats = []
+    for _, group in data.groupby("period_start", sort=False):
+        stats.extend(peer_stats(group.ndvi_median.to_numpy(dtype=float), rules))
+    columns = ["peer_count", "peer_median", "mad", "anomaly", "robust_z", "quality_status"]
+    data[columns] = pd.DataFrame(stats, columns=columns)
+    mid = data.period_start + (data.period_end - data.period_start) / 2
+    data["season_stage"] = np.select(
+        [mid < start, mid >= end + pd.Timedelta(days=1)], ["early", "late"], default="active"
+    )
+    data["below_thresholds"] = ((data.anomaly <= rules["anomaly_threshold"])
+                                & (data.robust_z <= rules["robust_z_threshold"]))
+    data = data.sort_values(keys).reset_index(drop=True)
+    active = data.season_stage == "active"
+    hit = active & data.below_thresholds
+    consecutive = data.groupby("field_id").period_start.diff().eq(TEN_DAYS)
+    # Start a new run after a miss, a missing period, or a change of field.
+    runs = (~consecutive | ~hit.shift(fill_value=False)).cumsum()
+    data["persistence"] = hit.groupby(runs).cumsum().where(hit, 0)
+    data["alert_status"] = np.select(
+        [data.quality_status != "ok", ~active,
+         data.persistence >= rules["persistent_periods"], hit],
+        ["insufficient data", "outside window", PERSISTENT, "watch"], default="normal"
+    )
+    return data
+
+
+def rank_episodes(alerts):
+    """Rank complete streaks, including the watch that began each persistent event."""
+    hits = alerts.loc[alerts.persistence > 0].sort_values(["field_id", "period_start"])
+    episodes = hits.groupby(hits.persistence.eq(1).cumsum()).agg(
+        field_id=("field_id", "first"), period_start=("period_start", "first"),
+        period_end=("period_end", "last"), periods=("persistence", "max"),
+        status=("alert_status", "last"), worst_anomaly=("anomaly", "min"),
+        cumulative_deficit=("anomaly", "sum"),
+    )
+    episodes["cumulative_deficit"] *= -1
+    episodes = episodes.assign(persistent=episodes.status.eq(PERSISTENT)).sort_values(
+        ["persistent", "cumulative_deficit", "periods", "field_id", "period_start"],
+        ascending=[False, False, False, True, True],
+    ).drop(columns="persistent").reset_index(drop=True)
+    episodes.insert(0, "rank", episodes.index + 1)
+    return episodes
+
+
+def main():
+    project = read_project()
+    key = alert_key(project, PROCESSED)
+    fields = pd.read_parquet(PROCESSED / "fields.parquet")
+    series = pd.read_parquet(PROCESSED / "field_timeseries.parquet")
+    if (not fields.crop_class.eq(project["crop"]["cdl_class"]).all()
+            or set(fields.field_id) != set(series.field_id)):
+        raise ValueError("Expected the selected corn inventory and matching time series.")
+    alerts = detect(series, project["anomaly_detection"])
+    episodes = rank_episodes(alerts).merge(fields[["field_id", "sample_rank"]],
+                                            on="field_id", validate="many_to_one")
+    # PyArrow persists DataFrame attributes in the Parquet metadata.
+    alerts.attrs["alert_key"] = key
+    alerts.to_parquet(PROCESSED / "field_alerts.parquet", index=False, engine="pyarrow")
+    RESULTS.mkdir(exist_ok=True)
+    episodes.to_csv(RESULTS / "ranked_alerts.csv", index=False, float_format="%.6f")
+    print(pd.crosstab(alerts.season_stage, alerts.alert_status).to_string())
+    print(f"{len(episodes)} episodes, {episodes.status.eq(PERSISTENT).sum()} persistent")
+
+
+if __name__ == "__main__":
+    main()
