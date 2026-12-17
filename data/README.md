@@ -346,3 +346,48 @@ Run `python -m src.benchmark` and `python -m src.benchmark_baseline` first, then
 The rule requires an anomaly of −0.15 or less, so a 0.05 or 0.10 decline alerts only when the field already trailed its peers. Most of those warnings come from originals that had already flagged. A single 0.05 decline flagged one field that had not. Detection of 0.20 declines depends on the season stage, not the holdout. Every 0.20 one-period decline was flagged from June 10 to August 18. The misses all fell in May 31–June 9 (2 of 16 reserved targets flagged) and August 19–28 (37 of 79 flagged across both holdouts). In those periods the median peer MAD was 0.10 and 0.07, compared with 0.007–0.043 elsewhere. Green-up and early senescence spread the peers enough that a 0.20 drop fails the robust Z limit. Persistence then needs a second qualifying period, so its delay is at least one step. The `time_test` holdout ends in that August period, which lowers its persistence rate.
 
 These are synthetic benchmark results on one season. Overlapping windows and the three magnitudes reuse the same fields and periods, so events are not independent. A uniform composite shift leaves within-field spread unchanged, unlike patchy real stress. Paired originals are not guaranteed healthy, and detection of injected declines cannot establish disease detection accuracy.
+
+## Phase 7.6 features and seasonality
+
+Run `python -m src.features` after step 7.5. It verifies the benchmark inputs and injection metadata, rebuilds the period-end dip flags from the acquisition data and writes two tables in `data/processed/benchmark/`. Use `features.parquet` for original rows, filtering to `eligible` and `split == "train"` before fitting. Keep `injection_features.parquet` for paired evaluation only. It contains the original and injected target rows for all 2,088 events (6,696 rows including multi-period events).
+
+Use `model_inputs(rows, variant)` to select the predictors in the [feature schema](../results/feature_schema.json). The relative set has four columns.
+
+| Predictor | Definition |
+| --- | --- |
+| `anomaly` | Field NDVI minus the same-period development peer median, excluding the target |
+| `anomaly_change` | Current anomaly minus the anomaly exactly ten days earlier |
+| `trailing_anomaly_std` | Population standard deviation of the current anomaly and the two preceding ten-day anomalies |
+| `within_field_spread` | Median of the acquisition-level NDVI P90 minus P10 across passing dates retained at period close |
+
+The augmented set adds `ndvi_median` and `season_day` (days from April 1 to the period start). Identifiers, split labels, event details, peer counts and coverage stay outside both predictor sets. Coverage includes rejected acquisitions so cloud loss remains visible.
+
+Earlier context and earlier splits can supply history for the same field. Missing calendar periods stay missing. Earlier rows never use later measurements. Each injection changes the target anomaly by the specified decline because the target is excluded from its own reference group. Only history inside that same event changes. A uniform shift preserves the within-field spread.
+
+**[Coverage](../results/feature_coverage.csv).** Eligibility requires an active period, a scorable baseline, measured NDVI and a finite spread. The two history features remain optional and unimputed. Of 688 eligible original rows, 577 have complete history. Training has 264 complete rows out of 315, validation 90 of 108, the time holdout 108 of 126 and the reserved fields 115 of 139. Any later imputer must learn from training rows only.
+
+**[Seasonality check](../results/feature_seasonality.csv).** On identical complete training and validation rows, standardize each predictor using its training mean and population standard deviation. Use the mean squared standardized distance from the training center as a diagnostic score. The share columns give each added predictor's fraction of total squared distance within a period. The two test sets play no role.
+
+For July 20–29 and July 30–August 8, the calendar term alone accounted for 64.8% and 81.8% of the augmented distance. Raw NDVI contributed 5.4% and 2.2%. Mean relative distance fell from 0.469 to 0.375 while mean augmented distance rose from 1.051 to 1.563. Squared distance grows as dates move farther beyond the training range. The fitted trees behave differently once the date passes their last split, as the validation check below shows.
+
+## Phase 7.7 Isolation Forest training
+
+After step 7.5, run these commands from the repository root in the project environment.
+
+```powershell
+python -m pip install -r requirements.txt
+python -m src.features
+python -m src.train_isolation_forest
+```
+
+The training command checks the feature schema, file checksum and saved split assignments. Both pipelines use the same 315 original training rows from 63 development fields over May 31–July 19. They exclude inactive or unscorable rows and require finite NDVI, peer anomaly, within-field spread and season day. For the 23 missing anomaly changes and 51 missing trailing standard deviations, the pipelines learned training medians of −0.001776 and 0.026935 respectively. This retained all 51 rows with incomplete history. Synthetic copies never enter the training command.
+
+Each pipeline contains its own median imputer and a 200-tree Isolation Forest with seed 42 and 256 samples per tree. The local file `data/processed/benchmark/isolation_forest.joblib` contains both pipelines keyed by `relative` and `augmented`. The [model configuration](../results/isolation_forest.json) records the column order, missingness policy, learned values, package versions and checksums. The training command reloads the saved pipelines and checks exact agreement on eligible validation rows.
+
+The [validation comparison](../results/isolation_forest_validation.csv) uses the negative of scikit-learn's `score_samples`, so larger values indicate more unusual observations in either direction. Across the same 108 eligible validation rows the relative median was 0.3904 and the augmented median was 0.4374. The score distributions alone cannot establish detection quality. Step 7.8 will choose the model and cutoff using validation data before scoring either test set. The statistical baseline produced no validation alerts, limiting calibration by workload alone.
+
+**Calendar sensitivity.** Training spans season days 60–100. With all other validation predictors held fixed, replacing days 110 and 120 with 100, 110 or 999 gave identical augmented scores for every row. Setting the day to 80 instead reduced the median from 0.4374 to 0.4108. The trees route later dates through the same calendar branches as day 100 (July 10). The augmented training median for that period was already 0.4303. The August holdout can test transfer to later observations, but the calendar feature cannot distinguish growth stages beyond the training range. Raw NDVI and the other predictors can still change the scores.
+
+**[Missing history](../results/isolation_forest_history.csv).** All 18 validation rows with incomplete history fall in July 30–August 8. Their median relative score was 0.3664 versus 0.3915 for the 45 complete rows in that same period (0.3934 for all 90 complete validation rows). This association alone cannot establish whether imputation hides declines. Retain the trained medians and report detection separately by history completeness at event onset, using the paired original's history before imputation. This avoids making the presence of a gap itself an anomaly predictor.
+
+**Scoring contract.** After `load_benchmark`, use `load_models(project, plan)` to verify current feature and model checksums, schema, settings and training code before loading the local pipelines. Filter with `valid_inputs` and retain excluded rows as unavailable. `anomaly_scores` rejects a whole batch containing an ineligible row or a non-finite required value. Missing optional history remains valid. The highest relative validation score accompanied a +0.114 recovery in peer difference. Another high score accompanied a within-field spread of 0.242. Step 7.8 must separate negative anomalies from recoveries, unusual high values and spread alone before assigning alerts.

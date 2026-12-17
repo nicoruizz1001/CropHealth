@@ -1,0 +1,104 @@
+{
+  "schema": {
+    "feature_key": "3bb7cdc4262d1c987a6e4aa82e297552e3951d3876d9e064d2aab5e6239e7186",
+    "feature_sets": {
+      "relative": [
+        "anomaly",
+        "anomaly_change",
+        "trailing_anomaly_std",
+        "within_field_spread"
+      ],
+      "augmented": [
+        "anomaly",
+        "anomaly_change",
+        "trailing_anomaly_std",
+        "within_field_spread",
+        "ndvi_median",
+        "season_day"
+      ]
+    },
+    "optional": [
+      "anomaly_change",
+      "trailing_anomaly_std"
+    ],
+    "diagnostics": [
+      "valid_observations",
+      "mean_valid_fraction",
+      "max_valid_fraction",
+      "peer_count"
+    ],
+    "history_periods": 3,
+    "features_sha256": "576054d7c93aef77af71bde108dcc29827400788612e2f685f5c5c92f4175eac"
+  },
+  "settings": {
+    "n_estimators": 200,
+    "max_samples": "auto",
+    "contamination": "auto",
+    "n_jobs": 1,
+    "random_state": 42
+  },
+  "training": {
+    "rows": 315,
+    "fields": 63,
+    "first_period": "2025-05-31",
+    "last_period_end": "2025-07-19",
+    "optional_missing": {
+      "anomaly_change": 23,
+      "trailing_anomaly_std": 51
+    }
+  },
+  "missingness": {
+    "reject_missing_or_nonfinite": [
+      "anomaly",
+      "within_field_spread",
+      "ndvi_median",
+      "season_day"
+    ],
+    "training_median": [
+      "anomaly_change",
+      "trailing_anomaly_std"
+    ]
+  },
+  "variants": {
+    "relative": {
+      "transformed_columns": [
+        "anomaly_change",
+        "trailing_anomaly_std",
+        "anomaly",
+        "within_field_spread"
+      ],
+      "history_medians": {
+        "anomaly_change": -0.0017755907028913498,
+        "trailing_anomaly_std": 0.026935267000280993
+      },
+      "samples_per_tree": 256
+    },
+    "augmented": {
+      "transformed_columns": [
+        "anomaly_change",
+        "trailing_anomaly_std",
+        "anomaly",
+        "within_field_spread",
+        "ndvi_median",
+        "season_day"
+      ],
+      "history_medians": {
+        "anomaly_change": -0.0017755907028913498,
+        "trailing_anomaly_std": 0.026935267000280993
+      },
+      "samples_per_tree": 256
+    }
+  },
+  "score": "-score_samples",
+  "alert_threshold": null,
+  "model_sha256": "1f66a0dddf0a6a13e31b667543624e88f009db366ab9ce0cc6af98dd3ebc63ae",
+  "training_code_sha256": "bfa31fe497b3427d83553058cb2e387003a46dcb363048c2dd38f31b58413c01",
+  "versions": {
+    "python": "3.11.9",
+    "numpy": "2.4.6",
+    "pandas": "3.1.2",
+    "scipy": "1.17.1",
+    "joblib": "1.6.0",
+    "scikit-learn": "1.9.1"
+  }
+}

@@ -1,0 +1,7 @@
+variant,period_start,history_complete,rows,median,mean
+augmented,2025-07-20,True,45,0.451920,0.453975
+augmented,2025-07-30,False,18,0.423826,0.428828
+augmented,2025-07-30,True,45,0.430886,0.437448
+relative,2025-07-20,True,45,0.399368,0.406908
+relative,2025-07-30,False,18,0.366442,0.367114
+relative,2025-07-30,True,45,0.391482,0.393880

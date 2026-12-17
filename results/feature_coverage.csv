@@ -1,0 +1,5 @@
+split,rows,eligible,complete,missing_change,missing_variability,mean_valid_fraction
+train,315,315,264,23,51,0.594078
+validation,126,108,90,18,18,0.561719
+time_test,126,126,108,0,18,0.555252
+field_test,144,139,115,12,24,0.581220

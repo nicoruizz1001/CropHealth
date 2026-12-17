@@ -67,6 +67,11 @@ project:
       time_test: 2
     decline_magnitudes: [0.05, 0.10, 0.20]
     durations_periods: [1, 2, 3]
+  isolation_forest:
+    n_estimators: 200
+    max_samples: auto
+    contamination: auto
+    n_jobs: 1
   field_sample:
     maximum_count: 100
     pilot_count: 5
