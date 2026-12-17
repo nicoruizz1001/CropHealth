@@ -47,10 +47,9 @@ def compare_episodes(original, baseline, fields):
     return comparison[first + [c for c in comparison if c not in first]]
 
 
-def main():
-    project = read_project()
-    output = PROCESSED / "benchmark"
-    series_path = output / "field_timeseries.parquet"
+def load_benchmark(project):
+    """Return the saved split plan and period-end series after checking they are current."""
+    series_path = PROCESSED / "benchmark" / "field_timeseries.parquet"
     plan_path = RESULTS / "benchmark_splits.json"
     if not plan_path.exists() or not series_path.exists():
         raise SystemExit("Missing benchmark inputs. Run python -m src.benchmark.")
@@ -60,13 +59,20 @@ def main():
             or any(project["thresholds"][k] != v for k, v in plan["quality_thresholds"].items())
             or any(sha256(PROCESSED / k) != v for k, v in plan["input_sha256"].items())):
         raise SystemExit("Stale benchmark inputs. Run python -m src.benchmark.")
+    return plan, pd.read_parquet(series_path)
+
+
+def main():
+    project = read_project()
+    output = PROCESSED / "benchmark"
+    plan, series = load_benchmark(project)
     if not (PROCESSED / "field_alerts.parquet").exists():
         raise SystemExit("Missing Phase 6 alerts. Run python -m src.anomaly_detection.")
     original = pd.read_parquet(PROCESSED / "field_alerts.parquet")
     if original.attrs.get("alert_key") != alert_key(project, PROCESSED):
         raise SystemExit("Stale Phase 6 comparison. Run python -m src.anomaly_detection.")
 
-    baseline = score_baseline(pd.read_parquet(series_path), plan)
+    baseline = score_baseline(series, plan)
     summary = summarize(baseline)
     comparison = compare_episodes(original, baseline, pd.read_parquet(PROCESSED / "fields.parquet"))
     baseline.attrs["benchmark_key"] = request_hash(plan)

@@ -322,3 +322,27 @@ The [episode comparison](../results/benchmark_episodes.csv) matches by field and
 - Field 51, July 10–19. The July 17 dip could only be confirmed after the cutoff. Retaining that observation lowered the composite from 0.901229 to 0.700859, producing an anomaly of −0.201050. Residual cloud is a possible explanation.
 
 The 21 watch rows include the first period of each of the five persistent episodes. This leaves 16 single-period episodes. The agreement on the five persistent cases measures sensitivity to these processing choices and does not establish crop health.
+
+## Phase 7.5 paired synthetic declines
+
+Run `python -m src.benchmark` and `python -m src.benchmark_baseline` first, then `python -m src.benchmark_injection`. It uses the same checks of the saved plan, composites and inputs as step 7.4 and runs offline in about two minutes.
+
+**Windows.** Each candidate window covers one to three consecutive active periods of one target field inside one holdout: validation, `time_test` or the reserved-field `field_test`. Training periods and context rows are never targets. A window needs a measured composite and a scorable baseline (at least 15 peers and MAD above the floor) in every period, so it never bridges a gap. The [window table](../results/benchmark_injection_windows.csv) lists candidates and exclusions by reason. Of 762 candidates, 66 lacked a measurement and none failed the peer or MAD checks, leaving 696. These match the step 7.2 counts. Only the reserved fields span three periods (97 windows).
+
+**Copies.** Each of the 2,088 events (696 windows × 0.05, 0.10 and 0.20) lowers one target's composite NDVI by the magnitude in each window period. A uniform drop moves the composite median by exactly that amount. The whole copy is then rescored with the development reference fields. The unmodified series, scored once, is the paired original. Each copy is rebuilt from `data/processed/benchmark/injection_events.parquet`. The target's original and injected rows are saved in `injection_scores.parquet`. Neither file feeds training, the real alerts or the dashboard. A reserved target never affects another field's score. A development target can shift its peers' medians only within its own window. Step 7.8 adds Isolation Forest rows to the same tables through the scorer used by `score_events`, after step 7.6 sets its feature eligibility. Only windows both methods can score will be compared.
+
+**Endpoints.** Each event is scored through its last injected period. A first warning is any watch or persistent period. Persistence needs two consecutive qualifying periods inside the event, so one-period events show NaN. Delays count ten-day steps from onset. The [summary](../results/benchmark_injection_summary.csv) reports detections, misses and delays, with the same endpoints on paired originals and new detections among originals that had not flagged. The [workload table](../results/benchmark_injection_workload.csv) counts each unmodified holdout field period once. The rule flagged 0 of 108 scorable validation rows, 5 of 126 `time_test` rows and 7 of 139 reserved-field rows.
+
+| Holdout | Decline | First warning, 1 period | New warnings among unflagged originals | Persistent, 2 periods | Persistent, 3 periods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| validation | 0.20 | 108 / 108 | 108 / 108 | 45 / 45 | — |
+| time_test | 0.20 | 93 / 126 | 88 / 121 | 30 / 63 | — |
+| field_test | 0.20 | 116 / 139 | 109 / 132 | 95 / 118 | 97 / 97 |
+| validation | 0.10 | 3 / 108 | 3 / 108 | 0 / 45 | — |
+| time_test | 0.10 | 14 / 126 | 9 / 121 | 0 / 63 | — |
+| field_test | 0.10 | 11 / 139 | 4 / 132 | 4 / 118 | 5 / 97 |
+| all | 0.05 | 13 / 373 | 1 / 361 | 2 / 226 | 4 / 97 |
+
+The rule requires an anomaly of −0.15 or less, so a 0.05 or 0.10 decline alerts only when the field already trailed its peers. Most of those warnings come from originals that had already flagged. A single 0.05 decline flagged one field that had not. Detection of 0.20 declines depends on the season stage, not the holdout. Every 0.20 one-period decline was flagged from June 10 to August 18. The misses all fell in May 31–June 9 (2 of 16 reserved targets flagged) and August 19–28 (37 of 79 flagged across both holdouts). In those periods the median peer MAD was 0.10 and 0.07, compared with 0.007–0.043 elsewhere. Green-up and early senescence spread the peers enough that a 0.20 drop fails the robust Z limit. Persistence then needs a second qualifying period, so its delay is at least one step. The `time_test` holdout ends in that August period, which lowers its persistence rate.
+
+These are synthetic benchmark results on one season. Overlapping windows and the three magnitudes reuse the same fields and periods, so events are not independent. A uniform composite shift leaves within-field spread unchanged, unlike patchy real stress. Paired originals are not guaranteed healthy, and detection of injected declines cannot establish disease detection accuracy.
