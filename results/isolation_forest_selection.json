@@ -1,0 +1,27 @@
+{
+  "policy": {
+    "minimum_peer_difference": 0.05,
+    "recovery_change": 0.05,
+    "spread_quantile": 0.95,
+    "spread_threshold": 0.21269716590642934
+  },
+  "baseline_rules": {
+    "active_start": "2025-06-01",
+    "active_end": "2025-08-31",
+    "minimum_peers": 15,
+    "mad_floor": 0.001,
+    "anomaly_threshold": -0.15,
+    "robust_z_threshold": -2.0,
+    "persistent_periods": 2
+  },
+  "feature_key": "ce3e6196fb18e65f0a293485d021f22ef69bf2dd62b26f8d50d54e3c58bc29ae",
+  "model_sha256": "1f66a0dddf0a6a13e31b667543624e88f009db366ab9ce0cc6af98dd3ebc63ae",
+  "scoring_code_sha256": "ef775c121efc893b92fa133121c76bf386dc4ccccbfb290ca2653a9f77201c1d",
+  "variant": "relative",
+  "cutoff": 0.41460485953530496,
+  "comparison": ">",
+  "validation_budget": 0,
+  "validation_rows": 108,
+  "negative_candidates": 3,
+  "decision_key": "a4a0f5eaef2ee50dfd89ddaaadbd3466573e312295890aad5f7b9739e01b68b5"
+}

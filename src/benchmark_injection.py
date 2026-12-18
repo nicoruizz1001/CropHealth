@@ -16,6 +16,7 @@ from src.benchmark_baseline import load_benchmark, score_baseline
 from src.download_imagery import request_hash
 from src.field_selection import PROCESSED, RESULTS, read_project
 from src.process_ndvi import code_version
+from src.table_io import write
 
 HOLDOUTS = ("validation", "time_test", "field_test")
 METHOD = "phase6_rule"
@@ -203,16 +204,6 @@ def workload(original, method):
     result.insert(1, "method", method)
     result["flagged_rate"] = result.flagged / result.scorable
     return result
-
-
-def write(frame, path, **kwargs):
-    """Write beside the target first so an interrupted run never leaves a partial file."""
-    tmp = path.with_name(path.name + ".tmp")
-    if path.suffix == ".parquet":
-        frame.to_parquet(tmp, index=False, engine="pyarrow")
-    else:
-        frame.to_csv(tmp, index=False, date_format="%Y-%m-%d", float_format="%.6f", **kwargs)
-    tmp.replace(path)
 
 
 def main():

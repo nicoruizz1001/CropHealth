@@ -19,9 +19,10 @@ from rasterio.features import geometry_window
 from rasterio.plot import plotting_extent
 
 from src.anomaly_detection import PERSISTENT, alert_key, rank_episodes
-from src.download_imagery import load_manifest
+from src.download_imagery import Grid, load_manifest, sha256
+from src.field_aggregation import interior_indices, pixel_stats, read_ndvi
 from src.field_selection import PROCESSED, RESULTS, ROOT, read_project
-from src.process_ndvi import SUMMARY
+from src.process_ndvi import SUMMARY, code_version, processing_key
 
 INK = "#19374a"
 RED = "#a3223a"
@@ -145,13 +146,64 @@ def review_panel(ax_pair, field, entry, summary):
         ax.set_axis_off()
 
 
+def verify_review_inputs(manifest, summary, fields, observations, dates, project):
+    """Check every acquisition key and verify pixels for the dates that will be shown."""
+    inventory_hash = sha256(PROCESSED / "fields.gpkg")
+    code_hash = code_version()
+    try:
+        grid = Grid(**manifest["grid"])
+        indices = interior_indices(fields.reset_index(), grid)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit("Invalid imagery grid. Run python -m src.download_imagery --season.") from exc
+    table = observations.set_index(["acquisition_date", "field_id"])
+    for day in observations.acquisition_date.unique():
+        date = day.strftime("%Y-%m-%d")
+        try:
+            source = manifest["observations"][date]
+            if source["status"] != "ok":
+                raise ValueError("Missing acquisition")
+            if day in dates:
+                rgb = source["files"]["reflectance"]
+                if sha256(ROOT / rgb["path"]) != rgb["sha256"]:
+                    raise ValueError("Changed reflectance")
+        except (KeyError, OSError, ValueError, TypeError) as exc:
+            raise SystemExit(f"Invalid imagery for {date}. Run python -m src.download_imagery --season.") from exc
+        try:
+            record = summary[date]
+            if (record["date"] != date or record["product_ids"] != source["product_ids"]
+                    or record["processing_key"] != processing_key(source, project, inventory_hash, code_hash)):
+                raise ValueError("Stale NDVI record")
+            if day not in dates:
+                continue
+            image = read_ndvi(record, grid, root=ROOT)
+        except (KeyError, OSError, ValueError, TypeError) as exc:
+            raise SystemExit(f"Invalid NDVI for {date} ({exc}). Run python -m src.process_ndvi --season.") from exc
+        for field_id in dates[day]:
+            stats = pixel_stats(image.flat[indices[field_id]], project["thresholds"])
+            key = (day, field_id)
+            if (key not in table.index
+                    or list(table.at[key, "product_ids"]) != record["product_ids"]
+                    or not np.isclose(table.at[key, "ndvi_median"], stats["ndvi_median"],
+                                      rtol=0, atol=1e-12, equal_nan=True)
+                    or table.at[key, "valid_fraction"] != stats["valid_fraction"]
+                    or table.at[key, "quality_pass"] != stats["quality_pass"]):
+                raise SystemExit(f"Stale field statistics for {field_id} on {date}. "
+                                 "Run python -m src.field_aggregation then python -m src.anomaly_detection.")
+
+
 def imagery_review(selected, fields, episodes, output):
     if episodes.empty:
         return
     observations = pd.read_parquet(PROCESSED / "field_observations.parquet")
     observations["acquisition_date"] = pd.to_datetime(observations.acquisition_date)
-    manifest = load_manifest()
-    summary = json.loads(SUMMARY.read_text(encoding="utf-8"))
+    try:
+        manifest = load_manifest()
+    except (OSError, ValueError) as exc:
+        raise SystemExit("Invalid imagery manifest. Run python -m src.download_imagery --season.") from exc
+    try:
+        summary = json.loads(SUMMARY.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit("Missing or invalid summary. Run python -m src.process_ndvi --season.") from exc
     # Review each selected event over its own dates, with controls alongside the top event.
     events = episodes.drop_duplicates("sample_rank").set_index("sample_rank")
     samples = fields.reset_index().set_index("sample_rank")
@@ -159,16 +211,23 @@ def imagery_review(selected, fields, episodes, output):
     for rank, label in selected.items():
         event = events.iloc[0] if label == "Normal" else events.loc[rank]
         windows.setdefault((event.period_start, event.period_end), []).append(rank)
+    panels = []
+    dates = {}
     for (start, end), ranks in windows.items():
         sample = samples.loc[ranks]
         rows = observations[observations.field_id.isin(sample.field_id)
                             & observations.acquisition_date.between(start, end)]
         used = rows.quality_pass & ~rows.temporal_dip
         days = sorted(rows.loc[used, "acquisition_date"].unique())
+        for day in days:
+            dates.setdefault(day, set()).update(sample.field_id)
+        panels.append((start, end, ranks, rows, days))
+    verify_review_inputs(manifest, summary, fields, observations, dates, read_project())
+    for start, end, ranks, rows, days in panels:
         fig, axes = plt.subplots(len(ranks), len(days) * 2, squeeze=False,
                                  figsize=(3.8 * len(days), 2.05 * len(ranks) + 1.4))
         for i, rank in enumerate(ranks):
-            field = sample.loc[rank]
+            field = samples.loc[rank]
             for j, day in enumerate(days):
                 date = day.strftime("%Y-%m-%d")
                 pair = axes[i, 2*j:2*j+2]
@@ -183,7 +242,7 @@ def imagery_review(selected, fields, episodes, output):
         fig.supxlabel("RGB and NDVI (yellow 0 to green 1)   •   Magenta = masked   •   Cyan = field interior"
                       + "\n" + CREDIT, fontsize=9)
         fig.tight_layout(rect=(0, 0.03, 1, 0.98), w_pad=0.3)
-        save(fig, output / f"alert_review_{start:%Y%m%d}.png")
+        save(fig, output / f"alert_review_{start:%Y%m%d}_{end:%Y%m%d}.png")
 
 
 def publish_figures(output):
@@ -193,7 +252,7 @@ def publish_figures(output):
         (output / name).replace(RESULTS / name)
     for path in RESULTS.glob("*.png"):
         generated = (path.name == "anomaly_trajectories.png"
-                     or re.fullmatch(r"alert_review_[0-9]{8}\.png", path.name))
+                     or re.fullmatch(r"alert_review_[0-9]{8}(?:_[0-9]{8})?\.png", path.name))
         if generated and path.name not in current and path.is_file():
             path.unlink()
 
@@ -210,10 +269,11 @@ def main():
     RESULTS.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=RESULTS) as tmp:
         output = Path(tmp)
+        if selected:
+            imagery_review(selected, fields, episodes, output)
         anomaly_map(active, fields, output)
         if selected:
             trajectories(alerts, selected, output)
-            imagery_review(selected, fields, episodes, output)
         publish_figures(output)
     print("Review sample:", {int(k): v for k, v in selected.items()})
 

@@ -72,6 +72,11 @@ project:
     max_samples: auto
     contamination: auto
     n_jobs: 1
+  alert_calibration:
+    # Match the Phase 6 validation workload, breaking ties toward fewer reviews.
+    minimum_peer_difference: 0.05
+    recovery_change: 0.05
+    spread_quantile: 0.95
   field_sample:
     maximum_count: 100
     pilot_count: 5

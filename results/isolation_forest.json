@@ -1,6 +1,6 @@
 {
   "schema": {
-    "feature_key": "3bb7cdc4262d1c987a6e4aa82e297552e3951d3876d9e064d2aab5e6239e7186",
+    "feature_key": "ce3e6196fb18e65f0a293485d021f22ef69bf2dd62b26f8d50d54e3c58bc29ae",
     "feature_sets": {
       "relative": [
         "anomaly",
@@ -28,7 +28,7 @@
       "peer_count"
     ],
     "history_periods": 3,
-    "features_sha256": "576054d7c93aef77af71bde108dcc29827400788612e2f685f5c5c92f4175eac"
+    "features_sha256": "4f0c5aabaf623394f88371a3e93bf2bae82977c6f8b4d66b9e1b958db63a518c"
   },
   "settings": {
     "n_estimators": 200,

@@ -1,20 +1,25 @@
 """Compare each field with the other selected corn fields in its ten-day period."""
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
 from src.download_imagery import request_hash, sha256
 from src.field_selection import PROCESSED, RESULTS, read_project
+from src.process_ndvi import code_version
+from src.table_io import staged_table, write
 
 PERSISTENT = "persistent negative anomaly"
 TEN_DAYS = pd.Timedelta(days=10)
 
 
 def alert_key(project, processed):
-    """Bind scores to the settings, inventory and Phase 5 tables used across both commands."""
+    """Bind scores to detection logic, settings, inventory and Phase 5 tables."""
     inputs = ("fields.parquet", "fields.gpkg", "field_timeseries.parquet",
               "field_observations.parquet")
     return request_hash({
+        "code": code_version([Path(__file__)]),
         "settings": {name: project[name] for name in
                      ("anomaly_detection", "thresholds", "crop", "season")},
         "files": {name: sha256(processed / name) for name in inputs},
@@ -133,9 +138,10 @@ def main():
                                             on="field_id", validate="many_to_one")
     # PyArrow persists DataFrame attributes in the Parquet metadata.
     alerts.attrs["alert_key"] = key
-    alerts.to_parquet(PROCESSED / "field_alerts.parquet", index=False, engine="pyarrow")
     RESULTS.mkdir(exist_ok=True)
-    episodes.to_csv(RESULTS / "ranked_alerts.csv", index=False, float_format="%.6f")
+    # Publish the key-bearing Parquet last, only after the CSV replacement succeeds.
+    with staged_table(alerts, PROCESSED / "field_alerts.parquet"):
+        write(episodes, RESULTS / "ranked_alerts.csv")
     print(pd.crosstab(alerts.season_stage, alerts.alert_status).to_string())
     print(f"{len(episodes)} episodes, {episodes.status.eq(PERSISTENT).sum()} persistent")
 
