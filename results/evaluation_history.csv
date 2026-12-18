@@ -1,0 +1,9 @@
+split,method,history_complete,eligible_events,injected_warnings,injected_warning_rate,original_warnings,original_warning_rate,persistence_evaluable,too_short,injected_persistent,injected_persistence_rate,previously_unwarned,net_new_warnings,net_new_warning_rate,net_new_share_all,original_persistent,original_persistence_rate,warning_misses,persistence_misses,immediate_warnings,delayed_warnings,mean_warning_delay,median_warning_delay,mean_persistence_delay,mean_original_warning_delay,mean_original_persistence_delay,original_warnings_at_onset,prior_warnings,prior_unavailable
+field_test,phase6_rule,False,201,87,0.432836,36,0.179104,129,72,48,0.372093,165,51,0.309091,0.253731,18,0.139535,114,81,67,20,0.252874,0.000000,1.166667,0.583333,1.333333,18,0,108
+field_test,phase6_rule,True,861,315,0.365854,48,0.055749,516,345,159,0.308140,813,267,0.328413,0.310105,0,0.000000,546,357,281,34,0.126984,0.000000,1.056604,0.437500,,33,42,81
+field_test,relative,False,201,136,0.676617,42,0.208955,129,72,56,0.434109,159,94,0.591195,0.467662,12,0.093023,65,73,117,19,0.191176,0.000000,1.053571,0.214286,1.000000,36,18,108
+field_test,relative,True,861,666,0.773519,84,0.097561,516,345,296,0.573643,777,582,0.749035,0.675958,0,0.000000,195,220,612,54,0.099099,0.000000,1.027027,0.821429,,36,36,81
+time_test,phase6_rule,False,108,42,0.388889,9,0.083333,54,54,9,0.166667,99,33,0.333333,0.305556,0,0.000000,66,45,36,6,0.142857,0.000000,1.000000,1.000000,,0,0,108
+time_test,phase6_rule,True,459,154,0.335512,21,0.045752,135,324,21,0.155556,438,133,0.303653,0.289760,0,0.000000,305,114,140,14,0.090909,0.000000,1.000000,0.285714,,15,0,270
+time_test,relative,False,108,83,0.768519,15,0.138889,54,54,29,0.537037,93,68,0.731183,0.629630,0,0.000000,25,25,82,1,0.012048,0.000000,1.000000,1.000000,,0,0,108
+time_test,relative,True,459,342,0.745098,93,0.202614,135,324,61,0.451852,366,249,0.680328,0.542484,0,0.000000,117,74,333,9,0.026316,0.000000,1.000000,0.419355,,54,0,270

@@ -7,7 +7,7 @@ import pytest
 
 from src.benchmark_injection import METHOD
 from src.download_imagery import sha256
-from src.evaluate_holdouts import REPORTS, bootstrap_rates, evaluate, publish
+from src.evaluate_holdouts import REPORTS, bootstrap_rates, evaluate, paired_outcomes, publish
 
 
 @pytest.fixture
@@ -32,12 +32,13 @@ def holdouts():
                                 and (version == "injected" or duration == 1))
                         pairs.append(dict(split=split, method=method, version=version, offset=offset,
                                           field_id="a", magnitude=0.1, duration=duration,
+                                          onset=start, history_complete=True,
                                           event_id=f"{split}-{duration}", eligible=True, qualifying=flag))
     return plan, pd.DataFrame(windows), pd.DataFrame(scores), pd.DataFrame(pairs)
 
 
 def test_separate_counts_for_fields_windows_and_paired_events(holdouts):
-    counts, results, cells, _ = evaluate(*holdouts)
+    counts, results, cells, *_ = evaluate(*holdouts)
     field = counts.set_index("split").loc["field_test"]
     assert (field.fields, field.eligible_fields, field.eligible_periods) == (3, 1, 1)
     assert (field.field_periods, field.eligible_field_periods, field.missing_observations) == (3, 1, 1)
@@ -74,6 +75,61 @@ def test_one_unavailable_offset_excludes_both_versions_and_methods(holdouts):
     assert later.injected_persistence_rate.isna().all()
 
 
+def test_delay_misses_and_history_use_original_onset_only(holdouts):
+    plan, windows, scores, pairs = holdouts
+    longer = pairs.event_id.eq("time_test-2")
+    # Only the original at offset zero lacks history. A later observation recovers it.
+    pairs.loc[longer & pairs.version.eq("original") & pairs.offset.eq(0), "history_complete"] = False
+    pairs.loc[longer & pairs.offset.eq(0), "qualifying"] = False
+    _, summary, _, _, history, cells, details = evaluate(
+        plan, windows, scores, pairs.sample(frac=1, random_state=8))
+    later = summary.set_index(["split", "method"]).loc[("time_test", "relative")]
+    assert (later.immediate_warnings, later.delayed_warnings, later.mean_warning_delay) == (1, 1, 0.5)
+    assert (later.warning_misses, later.persistence_misses, later.too_short) == (0, 1, 1)
+    data = history.set_index(["split", "method", "history_complete"])
+    incomplete = data.loc[("time_test", "relative", False)]
+    assert (incomplete.eligible_events, incomplete.mean_warning_delay) == (1, 1)
+    assert incomplete.net_new_warnings == 1
+    assert data.loc[("time_test", "phase6_rule", False), "warning_misses"] == 1
+    assert pd.isna(data.loc[("time_test", "phase6_rule", False), "mean_warning_delay"])
+    assert cells.loc[~cells.history_complete, "duration"].eq(2).all()
+    assert cells.loc[cells.duration.eq(1), "persistence_misses"].eq(0).all()
+    assert details.loc[details.warning_miss, "warning_delay"].isna().all()
+    assert details.loc[~details.persistence_evaluable, "persistence_delay"].isna().all()
+    assert not details.duplicated(["split", "method", "event_id"]).any()
+
+
+def test_previous_warning_is_distinct_from_original_window_and_never_bridges_gaps(holdouts):
+    _, _, scores, pairs = holdouts
+    rows = scores[scores.split.eq("time_test") & scores.field_id.eq("a")].copy()
+    rows["period_start"] -= pd.Timedelta(days=10)
+    rows.loc[rows.method.eq(METHOD), "eligible"] = False
+    previous = pd.concat([scores, rows, rows.assign(
+        period_start=rows.period_start - pd.Timedelta(days=10), qualifying=True)])
+    events = paired_outcomes(pairs, previous, 2).set_index(["method", "event_id"])
+    warned = events.loc[("relative", "time_test-2")]
+    assert warned.prior_warning and not warned.original_warning and warned.net_new
+    assert events.loc[("relative", "time_test-1"), "original_warning_at_onset"]
+    assert pd.isna(events.loc[(METHOD, "time_test-1"), "prior_warning"])
+    assert pd.isna(events.loc[("relative", "field_test-1"), "prior_warning"])
+    gap = paired_outcomes(pairs, previous[previous.period_start.ne(rows.period_start.iloc[0])], 2)
+    assert gap.prior_warning.isna().all()
+
+
+@pytest.mark.parametrize("error", ["missing", "duplicate", "no_history_status"])
+def test_incomplete_event_cannot_silently_shift_the_delay(holdouts, error):
+    _, _, scores, pairs = holdouts
+    onset = pairs.duration.eq(2) & pairs.offset.eq(0) & pairs.version.eq("original")
+    if error == "missing":
+        pairs = pairs[~onset]
+    elif error == "duplicate":
+        pairs = pd.concat([pairs, pairs[onset]])
+    else:
+        pairs["history_complete"] = pairs.history_complete.astype("boolean").mask(onset)
+    with pytest.raises(ValueError, match="offsets|history status"):
+        paired_outcomes(pairs, scores, 2)
+
+
 @pytest.mark.parametrize("table", [1, 2, 3])
 def test_validation_rows_cannot_enter_either_holdout(holdouts, table):
     holdouts[table].loc[0, "split"] = "validation"
@@ -87,7 +143,7 @@ def test_original_only_warning_is_not_subtracted_and_cells_get_equal_weight(hold
     extra["event_id"] = "original-only"
     extra["qualifying"] = extra.version.eq("original")
     pairs = pd.concat([targets, extra], ignore_index=True)
-    _, metrics, cells, _ = evaluate(plan, windows, scores, pairs)
+    _, metrics, cells, *_ = evaluate(plan, windows, scores, pairs)
     row = metrics.set_index(["split", "method"]).loc[("time_test", "relative")]
     assert row.original_warnings == row.injected_warnings == 2
     assert row.original_persistent == row.net_new_warnings == 1
@@ -116,7 +172,7 @@ def test_joint_resampling_keeps_identical_methods_paired(holdouts):
     first = evaluate(*holdouts)
     for a, b in zip(first, evaluate(*holdouts), strict=True):
         pd.testing.assert_frame_equal(a, b)
-    differences = first[-1]
+    differences = first[3]
     flagged = differences[differences.metric.eq("flagged_rate")]
     assert flagged[["difference", "ci_low", "ci_high"]].eq(0).all().all()
     assert first[1].flagged_rate_ci_low.iloc[0] < first[1].flagged_rate_ci_high.iloc[0]

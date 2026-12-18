@@ -495,4 +495,62 @@ For comparison with Phase 7.8, average the rates across evaluable magnitude × d
 
 The forest detected more injected declines and flagged more original field periods in both checks. These results do not establish an advantage at equal workload. The paired originals can contain real anomalies, so their warning rate cannot measure the real-world false positive rate.
 
-The evaluator stages all four CSVs before replacing them and publishes the [manifest](../results/evaluation_manifest.json) last. Before using the tables, check its decision key, feature key and model checksum against the current frozen inputs and verify every CSV checksum. Reject incomplete or mismatched sets.
+The evaluator stages all evaluation CSVs before replacing them and publishes the [manifest](../results/evaluation_manifest.json) last. Before using the tables, check its decision key, feature key and model checksum against the current frozen inputs and verify every CSV checksum. Reject incomplete or mismatched sets.
+
+## Phase 8.3 detection, delay and history at onset
+
+Run `python -m src.evaluate_holdouts` to regenerate these results together with Phase 8.2. The [event table](../results/evaluation_events.csv) contains one row per method and paired event. Match the two methods using `split` and `event_id`. The 1,629 events share fields, start dates and overlapping windows. A warning on an unmodified copy can reflect a real anomaly, so the paired original rate cannot establish a real-world false positive rate.
+
+### [Detection by decline magnitude and duration](../results/evaluation_cells.csv)
+
+Each rate pair lists **statistical rule / relative forest**. A drop of 0.10 lowers the target field's composite NDVI by 0.10 in every period of the event. Duration is in ten-day periods. A dash means the window ends before persistence can be assessed.
+
+| Holdout | NDVI drop | Duration | Events | Injected warning | Original warning | Injected persistence |
+|---|---:|---:|---:|---:|---:|---:|
+| Later dates | 0.05 | 1 | 126 | 4.8% / 34.9% | 4.0% / 14.3% | — |
+| Later dates | 0.05 | 2 | 63 | 9.5% / 41.3% | 7.9% / 28.6% | 0.0% / 17.5% |
+| Later dates | 0.10 | 1 | 126 | 11.1% / 81.7% | 4.0% / 14.3% | — |
+| Later dates | 0.10 | 2 | 63 | 22.2% / 100.0% | 7.9% / 28.6% | 0.0% / 54.0% |
+| Later dates | 0.20 | 1 | 126 | 73.8% / 100.0% | 4.0% / 14.3% | — |
+| Later dates | 0.20 | 2 | 63 | 100.0% / 100.0% | 7.9% / 28.6% | 47.6% / 71.4% |
+| Reserved fields | 0.05 | 1 | 139 | 5.0% / 25.9% | 5.0% / 8.6% | — |
+| Reserved fields | 0.05 | 2 | 118 | 8.5% / 38.1% | 8.5% / 11.9% | 1.7% / 5.9% |
+| Reserved fields | 0.05 | 3 | 97 | 11.3% / 55.7% | 11.3% / 16.5% | 4.1% / 9.3% |
+| Reserved fields | 0.10 | 1 | 139 | 7.9% / 82.7% | 5.0% / 8.6% | — |
+| Reserved fields | 0.10 | 2 | 118 | 12.7% / 92.4% | 8.5% / 11.9% | 3.4% / 64.4% |
+| Reserved fields | 0.10 | 3 | 97 | 17.5% / 93.8% | 11.3% / 16.5% | 5.2% / 71.1% |
+| Reserved fields | 0.20 | 1 | 139 | 83.5% / 98.6% | 5.0% / 8.6% | — |
+| Reserved fields | 0.20 | 2 | 118 | 100.0% / 100.0% | 8.5% / 11.9% | 80.5% / 86.4% |
+| Reserved fields | 0.20 | 3 | 97 | 100.0% / 100.0% | 11.3% / 16.5% | 100.0% / 91.8% |
+
+On reserved fields, every rule warning for a 0.05 drop also occurred on the paired original. The forest added 93 warnings across those three durations. For a 0.20 drop lasting three periods, both methods warned on all 97 events. The rule reached persistence on all 97 and the forest on 89.
+
+### [When alerts first appeared](../results/evaluation_holdouts.csv)
+
+Delay counts ten-day steps from onset through the last injected period. Zero means the first affected composite triggered a warning. The mean includes only detected events. Missed warnings have a blank delay. A persistence miss means a window was long enough for two consecutive qualifying periods but never reached that threshold. A warning miss can also be a persistence miss.
+
+| Holdout | Method | Warning at onset | One step later | Two steps later | Mean delay (steps) | Warning misses | Persistence misses / evaluable | Too short |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Later dates | Rule | 176 | 20 | 0 | 0.102 | 371 | 159/189 | 378 |
+| Later dates | Forest | 415 | 10 | 0 | 0.024 | 142 | 99/189 | 378 |
+| Reserved fields | Rule | 348 | 46 | 8 | 0.154 | 660 | 438/645 | 417 |
+| Reserved fields | Forest | 729 | 54 | 19 | 0.115 | 260 | 293/645 | 417 |
+
+The event table distinguishes three ways an alert may already exist.
+
+- `prior_warning` checks the immediately preceding period for that field and method in the same holdout. A blank means the preceding period was unavailable or outside the holdout. Of 189 later-date events with an eligible prior period, neither method flagged any beforehand. Of 873 such reserved-field events, the rule flagged 42 and the forest flagged 54.
+- `original_warning_at_onset` checks the paired original at offset zero. The rule and forest already warned on 15 and 54 later-date events and 51 and 72 reserved-field events, respectively.
+- `original_warning` covers the entire unmodified window. It determines which events can count as net-new warnings in Phase 8.2. A warning before onset does not extend an injected streak.
+
+### [History at onset](../results/evaluation_history.csv)
+
+History is complete when the paired original at offset zero has both anomaly change and trailing anomaly variability before imputation. Each event keeps that classification through its final offset. The [history breakdown by magnitude and duration](../results/evaluation_history_cells.csv) gives counts, paired original rates, delays and misses for all 60 observed groups.
+
+| Holdout | Method | Complete history, warnings | Incomplete history, warnings | Complete history, persistent | Incomplete history, persistent |
+|---|---|---:|---:|---:|---:|
+| Later dates | Rule | 154/459 (33.6%) | 42/108 (38.9%) | 21/135 | 9/54 |
+| Later dates | Forest | 342/459 (74.5%) | 83/108 (76.9%) | 61/135 | 29/54 |
+| Reserved fields | Rule | 315/861 (36.6%) | 87/201 (43.3%) | 159/516 | 48/129 |
+| Reserved fields | Forest | 666/861 (77.4%) | 136/201 (67.7%) | 296/516 | 56/129 |
+
+On reserved fields, the forest's warning rate was 9.7 percentage points lower with incomplete history. On later dates it was 2.3 points higher. The mix of fields, dates and durations differs between history groups, so these comparisons cannot isolate the effect of imputation.

@@ -1,4 +1,4 @@
-"""Phase 8.2. Compare frozen methods separately on later dates and reserved fields."""
+"""Phases 8.2–8.3. Compare frozen methods on later dates and reserved fields."""
 
 import json
 import shutil
@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 import pandas as pd
 
+from src.anomaly_detection import TEN_DAYS
 from src.benchmark_injection import METHOD, endpoints
 from src.download_imagery import request_hash, sha256
 from src.field_selection import RESULTS
@@ -36,20 +37,39 @@ def coverage(rows, windows, pairs):
         paired_events=len(events), eligible_events=events.sum(), excluded_events=(~events).sum())
 
 
-def paired_outcomes(targets, length):
-    """Align the two versions by event and method before counting any new detections."""
-    measured = endpoints(targets, length)
+def paired_outcomes(targets, rows, length):
+    """Use original history at offset zero and keep one row per event and method."""
     keys = ["method", "event_id"]
+    versions = [*keys, "version"]
+    if (targets.duplicated([*versions, "offset"]).any()
+            or not targets.version.isin(["original", "injected"]).all()
+            or not targets.offset.between(0, targets.duration - 1).all()
+            or not targets.groupby(versions).offset.transform("size").eq(targets.duration).all()):
+        raise ValueError("Expected complete paired offsets for each event.")
+    measured = endpoints(targets, length)
     original = measured[measured.version.eq("original")].set_index(keys)
     injected = measured[measured.version.eq("injected")].set_index(keys)
     if not original.index.sort_values().equals(injected.index.sort_values()):
         raise ValueError("Missing version of a paired event.")
-    events = injected[["warning", "persistence_evaluable", "persistent"]].join(
-        original[["warning", "persistent"]].add_prefix("original_"), validate="one_to_one")
+    outcomes = ["warning", "warning_delay", "persistent", "persistence_delay"]
+    events = injected[[*outcomes, "persistence_evaluable"]].join(
+        original[outcomes].add_prefix("original_"), validate="one_to_one")
     events["unwarned"] = ~events.original_warning
     events["net_new"] = events.warning & events.unwarned
-    metadata = targets[["event_id", "field_id", "magnitude", "duration"]].drop_duplicates()
-    return events.reset_index().merge(metadata, on="event_id", validate="many_to_one")
+    events["warning_miss"] = ~events.warning
+    events["persistence_miss"] = events.persistence_evaluable & ~events.persistent
+    events["original_warning_at_onset"] = events.original_warning_delay.eq(0)
+    start = targets[targets.version.eq("original") & targets.offset.eq(0)]
+    metadata = ["split", *keys, "field_id", "onset", "magnitude", "duration", "history_complete"]
+    if start.history_complete.isna().any():
+        raise ValueError("Missing original history status at onset.")
+    events = start[metadata].join(events, on=keys, validate="one_to_one").reset_index(drop=True)
+
+    # Do not look across holdout boundaries or carry the last observation over a gap.
+    previous = rows.assign(onset=rows.period_start + TEN_DAYS,
+                           prior_warning=rows.qualifying.astype("boolean").where(rows.eligible))
+    index = ["split", "method", "field_id", "onset"]
+    return events.join(previous.set_index(index).prior_warning, on=index, validate="many_to_one")
 
 
 def event_summary(events):
@@ -63,12 +83,29 @@ def event_summary(events):
         injected_persistence_rate=long.persistent.mean(), previously_unwarned=len(unwarned),
         net_new_warnings=events.net_new.sum(), net_new_warning_rate=unwarned.warning.mean(),
         net_new_share_all=events.net_new.mean(), original_persistent=long.original_persistent.sum(),
-        original_persistence_rate=long.original_persistent.mean())
+        original_persistence_rate=long.original_persistent.mean(),
+        warning_misses=events.warning_miss.sum(), persistence_misses=long.persistence_miss.sum(),
+        immediate_warnings=events.warning_delay.eq(0).sum(),
+        delayed_warnings=events.warning_delay.gt(0).sum(),
+        mean_warning_delay=events.warning_delay.mean(),
+        median_warning_delay=events.warning_delay.median(),
+        mean_persistence_delay=long.persistence_delay.mean(),
+        mean_original_warning_delay=events.original_warning_delay.mean(),
+        mean_original_persistence_delay=long.original_persistence_delay.mean(),
+        original_warnings_at_onset=events.original_warning_at_onset.sum(),
+        prior_warnings=events.prior_warning.sum(),
+        prior_unavailable=events.prior_warning.isna().sum())
+
+
+def grouped_summary(events, columns):
+    return pd.DataFrame([dict(zip(columns, key, strict=True), **event_summary(group))
+                         for key, group in events.groupby(columns, sort=True)])
 
 
 RESAMPLES = 2000
 REPORTS = ("evaluation_coverage.csv", "evaluation_holdouts.csv", "evaluation_cells.csv",
-           "evaluation_differences.csv")
+           "evaluation_differences.csv", "evaluation_history.csv", "evaluation_history_cells.csv",
+           "evaluation_events.csv")
 
 
 def bootstrap_rates(rows, events, fields, draws):
@@ -101,7 +138,7 @@ def evaluate(plan, windows, scores, pairs):
         raise ValueError("Expected both test splits and no development rows.")
     length = plan["baseline_rules"]["persistent_periods"]
     rng = np.random.default_rng(plan["seed"])
-    counts, metrics, cells, differences = [], [], [], []
+    counts, metrics, cells, differences, details = [], [], [], [], []
     for split in TESTS:
         rows = scores[scores.split.eq(split)]
         targets = pairs[pairs.split.eq(split)]
@@ -110,7 +147,8 @@ def evaluate(plan, windows, scores, pairs):
         usable = targets.groupby("event_id").eligible.transform("all")
         if not usable.any():
             raise ValueError(f"No comparable paired events for {split}.")
-        outcomes = paired_outcomes(targets[usable], length)
+        outcomes = paired_outcomes(targets[usable], rows, length)
+        details.append(outcomes)
         fields = sorted(rows.field_id.unique())
         draws = rng.integers(len(fields), size=(RESAMPLES, len(fields)))
         estimates, samples = {}, {}
@@ -123,13 +161,9 @@ def evaluate(plan, windows, scores, pairs):
             if (result["eligible_events"] != shared["eligible_events"]
                     or len(eligible) != shared["eligible_field_periods"]):
                 raise ValueError(f"Inconsistent evaluation counts for {split} and {method}.")
-            by_cell = []
-            for (magnitude, duration), cell in events.groupby(["magnitude", "duration"]):
-                by_cell.append(dict(split=split, method=method, magnitude=magnitude,
-                                    duration=duration, **event_summary(cell)))
-            cells.extend(by_cell)
+            means = grouped_summary(events, ["split", "method", "magnitude", "duration"])
+            cells.append(means)
             # Phase 7.8 averages over evaluable cells separately for each endpoint.
-            means = pd.DataFrame(by_cell)
             for name in ("injected_warning_rate", "net_new_warning_rate", "injected_persistence_rate"):
                 result[f"equal_cell_{name}"] = means[name].mean()
             result["equal_cell_objective"] = (result["equal_cell_injected_warning_rate"]
@@ -146,7 +180,14 @@ def evaluate(plan, windows, scores, pairs):
             differences.append(dict(split=split, forest=forest, rule=METHOD, metric=name,
                                     difference=estimates[forest][name] - estimates[METHOD][name],
                                     ci_low=low, ci_high=high))
-    return tuple(pd.DataFrame(rows) for rows in (counts, metrics, cells, differences))
+    detail = pd.concat(details, ignore_index=True).sort_values(["split", "method", "event_id"])
+    by_history = ["split", "method", "history_complete"]
+    history = grouped_summary(detail, by_history)
+    history_cells = grouped_summary(detail, [*by_history, "magnitude", "duration"])
+    for name in ("warning_delay", "persistence_delay", "original_warning_delay", "original_persistence_delay"):
+        detail[name] = detail[name].astype("Int64")
+    return (pd.DataFrame(counts), pd.DataFrame(metrics), pd.concat(cells, ignore_index=True),
+            pd.DataFrame(differences), history, history_cells, detail)
 
 
 def publish(tables, provenance, directory):
@@ -187,10 +228,12 @@ def main():
     provenance = dict(decision_key=scores.attrs["decision_key"], feature_key=decision["feature_key"],
                       model_sha256=decision["model_sha256"], random_seed=plan["seed"], resamples=RESAMPLES)
     publish(tables, provenance, RESULTS)
-    counts, metrics, cells, _ = tables
+    counts, metrics, cells, _, history, history_cells, _ = tables
     print(counts.to_string(index=False))
     print(metrics[["split", "method", "net_new_warnings", "original_persistent"]].to_string(index=False))
-    print(f"Published {len(cells)} magnitude and duration cells.")
+    print(history[["split", "method", "history_complete", "eligible_events", "injected_warnings",
+                   "warning_misses", "mean_warning_delay"]].to_string(index=False))
+    print(f"Published {len(cells)} magnitude and duration cells and {len(history_cells)} history cells.")
 
 
 if __name__ == "__main__":
