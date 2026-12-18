@@ -418,3 +418,18 @@ The [frozen decision](../results/isolation_forest_selection.json) selects the re
 **Phase 8 inputs.** Under `data/processed/benchmark/`, `holdout_scores.parquet` contains the original field periods and `holdout_injection_scores.parquet` contains the target rows for 1,629 paired events. Each table includes both methods. Use field ID, period start and method for originals, or event ID, version, offset and method for the paired rows. The paired streak starts at event onset. Use the original version at offset zero for history completeness before imputation. Unavailable rows have null scores. The statistical score is negative robust Z and the forest score is negative `score_samples`. Compare alerts, since their score scales differ.
 
 Among 126 later-date observations the forest flagged 18 and the rule flagged 5. Among 139 eligible reserved-field observations the counts were 12 and 7. Five more reserved-field rows were unavailable for both methods. The zero-review match on validation did not carry over to either holdout. Keep the decision frozen and report this workload difference alongside detection results in Phase 8.
+
+## Phase 8.1 benchmark checks
+
+After building the Phase 7.8 holdout tables, run the tests and the read-only audit from the project root.
+
+```powershell
+python -m pytest -q
+python -m src.validate_benchmark
+```
+
+The tests run a small benchmark in a temporary directory and compare checksums of the original observations, time series, alerts and ranked CSV before and after the run. They also exercise missing periods, altered predictions and mismatched evaluation rows.
+
+The audit uses the saved local artifacts. It rebuilds each active period using only acquisitions available by its closing date, checks calendar history and reconstructs each field's development peers. It verifies the seeded splits, paired decline windows and frozen decision. Both methods must cover the same field periods and event offsets, including unavailable rows. The saved models and an independent training-only refit of the chosen forest must reproduce the scores and alert labels exactly. The audit keeps the original calibration and writes no outputs.
+
+For the 2025 run, all nine active cutoffs matched. The refit used 315 training rows. Each method had 270 original holdout rows and 5,508 target rows across 1,629 paired events. Target rows include each offset in both the original and injected versions. These counts verify the inputs to the comparison and include repeated field periods.

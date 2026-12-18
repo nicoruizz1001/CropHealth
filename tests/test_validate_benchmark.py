@@ -1,0 +1,116 @@
+"""End-to-end safeguards for the paired comparison, including file isolation."""
+
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from src import anomaly_detection, benchmark, benchmark_baseline, benchmark_injection, features
+from src import score_isolation_forest as scoring
+from src import train_isolation_forest as training
+from src import validate_benchmark as audit
+from src.download_imagery import request_hash, sha256
+from src.field_aggregation import composites
+from src.field_selection import read_project
+
+
+def test_pipeline_replays_frozen_holdouts_without_changing_real_data(tmp_path, monkeypatch):
+    project = read_project()
+    project["season"] = dict(start="2025-06-01", end="2025-08-09")
+    project["anomaly_detection"].update(minimum_peers=3)
+    project["benchmark"].update(active_periods=dict(train=3, validation=2, time_test=2),
+                                decline_magnitudes=[0.1], durations_periods=[1, 2])
+    project["isolation_forest"]["n_estimators"] = 8
+    results = tmp_path / "results"
+    for module in (anomaly_detection, benchmark, benchmark_baseline, benchmark_injection,
+                   features, training, scoring, audit):
+        monkeypatch.setattr(module, "PROCESSED", tmp_path)
+        monkeypatch.setattr(module, "read_project", lambda: project)
+        if hasattr(module, "RESULTS"):
+            monkeypatch.setattr(module, "RESULTS", results)
+    monkeypatch.setattr(scoring, "OUTPUT", tmp_path / "benchmark")
+    monkeypatch.setattr(scoring, "DECISION", results / "isolation_forest_selection.json")
+
+    fields = pd.DataFrame(dict(field_id=list("abcdef"), sample_rank=range(1, 7),
+                               crop_class=project["crop"]["cdl_class"]))
+    fields.to_parquet(tmp_path / "fields.parquet")
+    (tmp_path / "fields.gpkg").write_bytes(b"test inventory")
+    dates = pd.date_range(project["season"]["start"], periods=7, freq="10D")
+    raw = fields.merge(pd.DataFrame({"acquisition_date": dates}), how="cross")
+    raw["ndvi_median"] = 0.34 + raw.sample_rank * 0.07 + raw.acquisition_date.dt.day * 0.001
+    raw["ndvi_p10"], raw["ndvi_p90"] = raw.ndvi_median - 0.04, raw.ndvi_median + 0.04
+    raw = raw.assign(quality_pass=True, valid_fraction=1.0, valid_pixels=200, temporal_dip=False)
+    raw.loc[raw.acquisition_date.eq(dates[2]) & raw.field_id.eq("a"), "temporal_dip"] = True
+    raw.to_parquet(tmp_path / "field_observations.parquet")
+    composites(raw, **project["season"]).to_parquet(tmp_path / "field_timeseries.parquet")
+    anomaly_detection.main()
+    protected = [tmp_path / name for name in ("field_observations.parquet", "field_timeseries.parquet",
+                                              "field_alerts.parquet")] + [results / "ranked_alerts.csv"]
+    initial = {p: sha256(p) for p in protected}
+    for stage in (benchmark, benchmark_baseline, benchmark_injection, features, training):
+        stage.main()
+    for action in ("calibrate", "score"):
+        monkeypatch.setattr(sys, "argv", ["score_isolation_forest", action])
+        scoring.main()
+    audit.validate()
+    assert initial == {p: sha256(p) for p in protected}
+    local = pd.read_parquet(scoring.OUTPUT / "field_observations.parquet")
+    assert not local.temporal_dip.any() and raw.temporal_dip.any()
+
+    plan, _ = benchmark_baseline.load_benchmark(project)
+    real, _ = training.load_features(project, plan)
+    # Simulate a feature using the next period's imagery, outside the first cutoff.
+    future = raw.acquisition_date.eq(dates[1]) & raw.field_id.eq("a")
+    real.loc[real.field_id.eq("a") & real.period_start.eq(dates[0]), "ndvi_median"] = (
+        raw.loc[future, "ndvi_median"].iloc[0])
+    with pytest.raises(ValueError, match="Features at 2025-06-10"):
+        audit.check_cutoffs(raw, real, plan, project["season"])
+
+
+def test_calendar_requires_gaps_to_break_history():
+    rows = pd.DataFrame(dict(field_id="a", period_start=pd.date_range("2025-06-01", periods=5, freq="10D"),
+                             anomaly=[0.0, np.nan, 0.2, 0.3, 0.4],
+                             anomaly_change=[np.nan, np.nan, np.nan, 0.1, 0.1],
+                             trailing_anomaly_std=[np.nan] * 4 + [np.std([0.2, 0.3, 0.4])]))
+    audit.check_history(rows)
+    with pytest.raises(ValueError, match="calendar"):
+        audit.check_history(rows.drop(index=1))
+    rows.loc[2, "anomaly_change"] = 0.2
+    with pytest.raises(ValueError, match="anomaly_change"):
+        audit.check_history(rows)
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "eligibility", "score", "decision"])
+def test_audit_rejects_misaligned_or_modified_predictions(change, monkeypatch):
+    inputs = pd.DataFrame({"field_id": ["a", "b"], "eligible": [True, False]})
+    decision = {"variant": "relative"}
+    expected = pd.concat([inputs.assign(method=m, anomaly_score=[0.2, np.nan])
+                          for m in (scoring.METHOD, "relative")], ignore_index=True)
+    saved = expected.copy()
+    saved.attrs["decision_key"] = request_hash(decision)
+    monkeypatch.setattr(scoring, "score_both", lambda *args: expected)
+    if change == "missing":
+        saved = saved.iloc[:-1]
+    elif change == "duplicate":
+        saved.loc[3, "field_id"] = "a"
+    elif change == "eligibility":
+        saved.loc[3, "eligible"] = True
+    elif change == "score":
+        saved.loc[2, "anomaly_score"] += 1e-10
+    else:
+        saved.attrs["decision_key"] = "obsolete"
+    with pytest.raises(ValueError, match="evaluation inputs|Frozen scores|Stale holdout"):
+        audit.check_scores(saved, inputs, {}, decision, ["field_id"])
+
+
+def test_peer_check_excludes_target_and_reserved_fields():
+    plan = {"development_fields": list("abc"), "baseline_rules": {"minimum_peers": 2}}
+    rows = pd.DataFrame(dict(field_id=list("abcd"), period_start=pd.Timestamp("2025-06-01"),
+                             ndvi_median=[0.25, 0.5, 0.75, 0.0], peer_count=[2, 2, 2, 3],
+                             peer_median=[0.625, 0.5, 0.375, 0.5]))
+    audit.check_peers(rows, plan)
+    with pytest.raises(ValueError, match="peers"):
+        audit.check_peers(rows.assign(peer_count=3), plan)
+    with pytest.raises(ValueError, match="peers"):
+        audit.check_peers(rows.assign(peer_median=0.5), plan)
