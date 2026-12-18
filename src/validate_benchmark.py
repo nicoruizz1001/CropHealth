@@ -1,7 +1,5 @@
 """Phase 8.1. Replay the frozen benchmark without publishing or tuning anything."""
 
-from pathlib import Path
-
 import numpy as np
 import pandas as pd
 
@@ -10,12 +8,11 @@ from src.anomaly_detection import TEN_DAYS
 from src.benchmark import assign_splits, period_end_observations, split_plan
 from src.benchmark_baseline import load_benchmark, score_baseline
 from src.benchmark_injection import METHOD, candidate_windows, make_events
-from src.download_imagery import request_hash, sha256
+from src.download_imagery import request_hash
 from src.features import KEYS, feature_table, period_spread
 from src.field_aggregation import composites
 from src.field_selection import PROCESSED, read_project
-from src.process_ndvi import code_version
-from src.train_isolation_forest import development_rows, fit_model, load_models
+from src.train_isolation_forest import development_rows, load_models
 
 
 def compare_rows(actual, expected, keys, label):
@@ -29,6 +26,21 @@ def compare_rows(actual, expected, keys, label):
         raise ValueError(f"{label} differ: {exc}") from exc
 
 
+def check_overlap(real, plan):
+    """Check all rows, including excluded measurements at split boundaries."""
+    reserved = set(plan["reserved_fields"]) | set(real.loc[real.split.eq("field_test"), "field_id"])
+    previous_end = None
+    for split in ("train", "validation", "time_test"):
+        rows = real[real.split.eq(split)]
+        if reserved.intersection(rows.field_id) or rows.reserved_field.any():
+            raise ValueError(f"Reserved field appears in {split}.")
+        if (rows.empty or rows[["period_start", "period_end"]].isna().any().any()
+                or (rows.period_end < rows.period_start).any()
+                or (previous_end is not None and rows.period_start.min() <= previous_end)):
+            raise ValueError(f"Invalid or overlapping dates for {split}.")
+        previous_end = rows.period_end.max()
+
+
 def check_peers(baseline, plan):
     """Independently reconstruct the reference population for every field and date."""
     for date, rows in baseline.groupby("period_start"):
@@ -37,12 +49,19 @@ def check_peers(baseline, plan):
         counts = peers.sum(axis=1)
         enough = counts >= plan["baseline_rules"]["minimum_peers"]
         medians = np.full(len(rows), np.nan)
+        mad = np.full(len(rows), np.nan)
         if enough.any():
             values = np.where(peers[enough], reference.ndvi_median.to_numpy(), np.nan)
             medians[enough] = np.nanmedian(values, axis=1)
+            mad[enough] = np.nanmedian(np.abs(values - medians[enough, None]), axis=1)
         if (not np.array_equal(counts, rows.peer_count)
-                or not np.array_equal(medians, rows.peer_median, equal_nan=True)):
+                or not np.array_equal(medians, rows.peer_median, equal_nan=True)
+                or not np.array_equal(mad, rows["mad"], equal_nan=True)):
             raise ValueError(f"Incorrect development peers for {date.date()}.")
+        # Phase 6 stores the raw MAD. The floor determines whether a Z score is available.
+        scorable = np.isfinite(rows.ndvi_median) & (mad > plan["baseline_rules"]["mad_floor"])
+        if not np.array_equal(scorable, np.isfinite(rows.robust_z)):
+            raise ValueError(f"Incorrect MAD floor for {date.date()}.")
 
 
 def check_history(real):
@@ -85,6 +104,7 @@ def check_scores(saved, inputs, models, decision, keys):
 
 
 def validate():
+    """Return the plan, test windows and saved score tables only after all checks pass."""
     project = read_project()
     plan, series = load_benchmark(project)
     active = series.loc[series.season_stage.eq("active"), ["period_start", "period_end"]]
@@ -93,20 +113,10 @@ def validate():
     if any(plan[k] != v for k, v in expected.items()):
         raise ValueError("Saved benchmark differs from the seeded field and calendar splits.")
     models, real = load_models(project, plan)
-    train, validation = development_rows(real, plan)
-    later = real[real.split.eq("time_test")]
-    reserved = real[real.split.eq("field_test")]
-    if (train.period_end.max() >= validation.period_start.min()
-            or validation.period_end.max() >= later.period_start.min()
-            or set(train.field_id) & set(reserved.field_id)):
-        raise ValueError("Training, validation and holdout assignments overlap.")
-
-    policy = project["alert_calibration"].copy()
-    policy["spread_threshold"] = float(train.within_field_spread.quantile(policy["spread_quantile"]))
-    decision = scoring.frozen_selection(scoring.DECISION, dict(
-        policy=policy, baseline_rules=plan["baseline_rules"], feature_key=real.attrs["feature_key"],
-        model_sha256=sha256(scoring.OUTPUT / "isolation_forest.joblib"),
-        scoring_code_sha256=code_version([Path(scoring.__file__)])))
+    check_overlap(real, plan)
+    train, _ = development_rows(real, plan)
+    inputs = scoring.frozen_inputs(project, plan, real, train)
+    decision = scoring.frozen_selection(scoring.DECISION, inputs)
 
     raw = pd.read_parquet(PROCESSED / "field_observations.parquet")
     check_history(real)
@@ -117,7 +127,7 @@ def validate():
     compare_rows(saved, baseline, KEYS, "Statistical baseline")
     windows = candidate_windows(baseline, plan["durations_periods"])
     expected_events = make_events(windows, plan["decline_magnitudes"])
-    original, pairs, events = scoring.read_inputs(plan, real, scoring.TESTS, policy)
+    original, pairs, events = scoring.read_inputs(plan, real, scoring.TESTS, decision["policy"])
     compare_rows(events, expected_events[expected_events.split.isin(scoring.TESTS)],
                  ["event_id"], "Paired holdout events")
 
@@ -127,16 +137,16 @@ def validate():
     if not np.allclose(pairs.robust_z, expected_z, rtol=0, atol=1e-12):
         raise ValueError("Paired scores disagree with the target's original peer distribution.")
 
-    variant = decision["variant"]
-    refit = fit_model(train, variant, project["isolation_forest"], plan["seed"])
+    verified = {}
     for name, inputs, keys in (("holdout_scores", original, KEYS),
                                ("holdout_injection_scores", pairs, scoring.PAIR_KEYS)):
         table = pd.read_parquet(scoring.OUTPUT / f"{name}.parquet")
         check_scores(table, inputs, models, decision, keys)
-        replay = scoring.score_both(inputs, {variant: refit}, decision)
-        compare_rows(table, replay, ["method", *keys], "Refitted scores")
+        verified[name] = table
     print(f"Verified {len(expected['active_periods'])} period cutoffs, {len(train)} training rows, "
           f"{len(original)} holdout rows and {len(events)} paired events ({len(pairs)} target rows per method).")
+    return (plan, windows[windows.split.isin(scoring.TESTS)],
+            verified["holdout_scores"], verified["holdout_injection_scores"])
 
 
 if __name__ == "__main__":

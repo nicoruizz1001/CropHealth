@@ -16,12 +16,12 @@
   },
   "feature_key": "ce3e6196fb18e65f0a293485d021f22ef69bf2dd62b26f8d50d54e3c58bc29ae",
   "model_sha256": "1f66a0dddf0a6a13e31b667543624e88f009db366ab9ce0cc6af98dd3ebc63ae",
-  "scoring_code_sha256": "ef775c121efc893b92fa133121c76bf386dc4ccccbfb290ca2653a9f77201c1d",
+  "scoring_code_sha256": "a2f39ec0a1e1da5a11e1d67d1bfa32cd4441f41e0478fd0e189618a96b90bbba",
   "variant": "relative",
   "cutoff": 0.41460485953530496,
   "comparison": ">",
   "validation_budget": 0,
   "validation_rows": 108,
   "negative_candidates": 3,
-  "decision_key": "a4a0f5eaef2ee50dfd89ddaaadbd3466573e312295890aad5f7b9739e01b68b5"
+  "decision_key": "a4da72728862b293838ca6aa3972782e46e9e35f37b045a6560f4554067fe01a"
 }

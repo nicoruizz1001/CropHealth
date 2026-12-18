@@ -11,6 +11,7 @@ from src import score_isolation_forest as scoring
 from src import train_isolation_forest as training
 from src import validate_benchmark as audit
 from src.download_imagery import request_hash, sha256
+from src.evaluate_holdouts import evaluate
 from src.field_aggregation import composites
 from src.field_selection import read_project
 
@@ -53,7 +54,16 @@ def test_pipeline_replays_frozen_holdouts_without_changing_real_data(tmp_path, m
     for action in ("calibrate", "score"):
         monkeypatch.setattr(sys, "argv", ["score_isolation_forest", action])
         scoring.main()
-    audit.validate()
+    counts, metrics, *_ = evaluate(*audit.validate())
+    assert set(counts.split) == {"time_test", "field_test"}
+    assert metrics.groupby("split").method.nunique().eq(2).all()
+    # Six complete fields, one reserved, one magnitude and windows of length 1 or 2.
+    n_fields, n_dates = raw.field_id.nunique(), raw.acquisition_date.nunique()
+    for split, fields_used, periods in (("time_test", n_fields - 1, 2), ("field_test", 1, n_dates)):
+        row = counts.set_index("split").loc[split]
+        assert row.eligible_field_periods == fields_used * periods
+        assert row.paired_events == fields_used * (periods + periods - 1)
+        assert metrics.loc[metrics.split.eq(split), "eligible_events"].eq(row.paired_events).all()
     assert initial == {p: sha256(p) for p in protected}
     local = pd.read_parquet(scoring.OUTPUT / "field_observations.parquet")
     assert not local.temporal_dip.any() and raw.temporal_dip.any()
@@ -104,13 +114,42 @@ def test_audit_rejects_misaligned_or_modified_predictions(change, monkeypatch):
         audit.check_scores(saved, inputs, {}, decision, ["field_id"])
 
 
+@pytest.fixture
+def split_rows():
+    starts = pd.date_range("2025-06-01", periods=3, freq="10D")
+    return pd.DataFrame(dict(field_id="a", split=["train", "validation", "time_test"],
+                             reserved_field=False, period_start=starts, eligible=False,
+                             period_end=starts + pd.Timedelta(days=9)))
+
+
+@pytest.mark.parametrize("split", ["train", "validation", "time_test"])
+def test_reserved_field_cannot_enter_development_dates(split_rows, split):
+    split_rows.loc[split_rows.split.eq(split), "field_id"] = "reserved"
+    with pytest.raises(ValueError, match="Reserved field"):
+        audit.check_overlap(split_rows, {"reserved_fields": ["reserved"]})
+
+
+@pytest.mark.parametrize("boundary", [0, 1])
+def test_inclusive_date_ranges_cannot_overlap_even_for_excluded_rows(split_rows, boundary):
+    plan = {"reserved_fields": []}
+    audit.check_overlap(split_rows, plan)
+    split_rows.loc[boundary, "period_end"] = split_rows.loc[boundary + 1, "period_start"]
+    with pytest.raises(ValueError, match="overlapping dates"):
+        audit.check_overlap(split_rows, plan)
+
+
 def test_peer_check_excludes_target_and_reserved_fields():
-    plan = {"development_fields": list("abc"), "baseline_rules": {"minimum_peers": 2}}
+    plan = {"development_fields": list("abc"), "baseline_rules": {"minimum_peers": 2, "mad_floor": 0.125}}
     rows = pd.DataFrame(dict(field_id=list("abcd"), period_start=pd.Timestamp("2025-06-01"),
                              ndvi_median=[0.25, 0.5, 0.75, 0.0], peer_count=[2, 2, 2, 3],
-                             peer_median=[0.625, 0.5, 0.375, 0.5]))
+                             peer_median=[0.625, 0.5, 0.375, 0.5], mad=[0.125, 0.25, 0.125, 0.25],
+                             robust_z=[np.nan, 0, np.nan, -1.34898]))
     audit.check_peers(rows, plan)
     with pytest.raises(ValueError, match="peers"):
         audit.check_peers(rows.assign(peer_count=3), plan)
     with pytest.raises(ValueError, match="peers"):
         audit.check_peers(rows.assign(peer_median=0.5), plan)
+    with pytest.raises(ValueError, match="peers"):
+        audit.check_peers(rows.assign(mad=0.25), plan)
+    with pytest.raises(ValueError, match="MAD floor"):
+        audit.check_peers(rows.assign(robust_z=0), plan)

@@ -1,0 +1,11 @@
+split,forest,rule,metric,difference,ci_low,ci_high
+time_test,relative,phase6_rule,flagged_rate,0.103175,0.055556,0.158730
+time_test,relative,phase6_rule,injected_warning_rate,0.403880,0.375661,0.433862
+time_test,relative,phase6_rule,net_new_warning_rate,0.381507,0.344031,0.418278
+time_test,relative,phase6_rule,net_new_share_all,0.266314,0.192240,0.335097
+time_test,relative,phase6_rule,injected_persistence_rate,0.317460,0.253968,0.375661
+field_test,relative,phase6_rule,flagged_rate,0.035971,0.014286,0.063830
+field_test,relative,phase6_rule,injected_warning_rate,0.376648,0.314484,0.431010
+field_test,relative,phase6_rule,net_new_warning_rate,0.397069,0.352194,0.437547
+field_test,relative,phase6_rule,net_new_share_all,0.337100,0.283833,0.388889
+field_test,relative,phase6_rule,injected_persistence_rate,0.224806,0.141265,0.292431

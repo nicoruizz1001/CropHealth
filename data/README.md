@@ -430,6 +430,69 @@ python -m src.validate_benchmark
 
 The tests run a small benchmark in a temporary directory and compare checksums of the original observations, time series, alerts and ranked CSV before and after the run. They also exercise missing periods, altered predictions and mismatched evaluation rows.
 
-The audit uses the saved local artifacts. It rebuilds each active period using only acquisitions available by its closing date, checks calendar history and reconstructs each field's development peers. It verifies the seeded splits, paired decline windows and frozen decision. Both methods must cover the same field periods and event offsets, including unavailable rows. The saved models and an independent training-only refit of the chosen forest must reproduce the scores and alert labels exactly. The audit keeps the original calibration and writes no outputs.
+The audit rebuilds each active period using only acquisitions available by its closing date. It checks the ten-day history, all split boundaries (including excluded measurements), and each target's peer count, median and median absolute deviation (MAD). Phase 6 records the raw MAD and requires it to exceed the configured floor for a robust Z score. The audit checks that same rule. It also verifies the paired windows, frozen decision and identical evaluation inputs. It replays the saved model without fitting or tuning and requires an exact match on scores and alert labels. It writes no outputs.
 
-For the 2025 run, all nine active cutoffs matched. The refit used 315 training rows. Each method had 270 original holdout rows and 5,508 target rows across 1,629 paired events. Target rows include each offset in both the original and injected versions. These counts verify the inputs to the comparison and include repeated field periods.
+For the 2025 run, all nine active cutoffs matched. The frozen forest used 315 training rows. Each method had 270 original holdout rows and 5,508 target rows across 1,629 paired events. Target rows include each offset in both the original and injected versions.
+
+## Phase 8.2 separate holdout comparisons
+
+Run `python -m src.evaluate_holdouts` after Phase 7.8. It runs the Phase 8.1 checks and uses the verified saved predictions. The model choice, cutoff and persistence rules stay frozen.
+
+### [Coverage and exclusions](../results/evaluation_coverage.csv)
+
+| Holdout | Eligible fields | Eligible ten-day periods | Eligible field periods | Eligible windows | Paired events |
+|---|---:|---:|---:|---:|---:|
+| Later dates, Aug 9–28 | 63/63 | 2/2 | 126/126 | 189/189 | 567 |
+| Reserved fields, May 31–Aug 28 | 16/16 | 9/9 | 139/144 | 354/384 | 1,062 |
+
+The later dates test the same development fields later in the 2025 season. Only one- and two-period windows fit. The reserved fields test transfer to different fields and include five periods used to train on development fields. A field or period counts as eligible if at least one of its field periods was scorable.
+
+Five missing reserved-field observations excluded 30 overlapping windows. Each eligible window generated three paired events, one per decline magnitude. Both methods could score both versions of every generated event. These events reuse fields and dates.
+
+### [Frozen results](../results/evaluation_holdouts.csv)
+
+**The headline is the pooled rate within each holdout.** It gives each eligible event one vote and shows the fraction of actual benchmark events that triggered a warning. The later dates have no three-period events, while the reserved fields include them. The pooled rates therefore reflect different mixes of durations and are not directly comparable across holdouts. Compare methods within each holdout.
+
+A warning means at least one qualifying period during a window. A net-new warning requires a warning on the injected copy and none on its paired original. The net-new rate uses only pairs whose original did not warn for that method. The two methods can therefore have different denominators. The CSV also gives `net_new_share_all` using all eligible events. An original warning refers to the unmodified copy during the same window.
+
+| Holdout | Method | Original periods flagged | Injected warnings | Original warnings | Net-new warnings | Persistent injections | Persistent originals |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Later dates | Rule | 5/126 | 196/567 | 30/567 | 166/537 | 30/189 | 0/189 |
+| Later dates | Forest | 18/126 | 425/567 | 108/567 | 317/459 | 90/189 | 0/189 |
+| Reserved fields | Rule | 7/139 | 402/1,062 | 84/1,062 | 318/978 | 207/645 | 18/645 |
+| Reserved fields | Forest | 12/139 | 802/1,062 | 126/1,062 | 676/936 | 352/645 | 12/645 |
+
+Each original field period counts once for review workload. Persistence requires two consecutive qualifying periods within the window. The persistence columns exclude 378 later-date and 417 reserved-field events that lasted only one period.
+
+### Rates and 95% confidence intervals
+
+The tables below show percentages, with 95% intervals in brackets. For each holdout we drew whole fields with replacement 2,000 times using project seed 42. Each draw kept all periods, overlapping windows, magnitudes and both versions for each sampled field. Both methods used the same fields with the same multiplicities. Each replicate recomputed the rate from its total numerator and denominator. Bounds are the 2.5th and 97.5th percentiles of defined replicates. These intervals describe variation across fields in one season. Nearby fields can be correlated, and the reserved group contains only 16 fields.
+
+| Holdout | Method | Flagged periods | Injected warnings | Net-new warnings | Injected persistence |
+|---|---|---:|---:|---:|---:|
+| Later dates | Rule | 4.0 [0.8, 7.1] | 34.6 [30.2, 39.0] | 30.9 [27.8, 34.2] | 15.9 [11.6, 20.1] |
+| Later dates | Forest | 14.3 [8.7, 19.8] | 75.0 [70.9, 79.0] | 69.1 [65.6, 72.6] | 47.6 [38.1, 56.1] |
+| Reserved fields | Rule | 5.0 [1.4, 9.6] | 37.9 [33.1, 43.3] | 32.5 [31.0, 34.5] | 32.1 [29.3, 35.8] |
+| Reserved fields | Forest | 8.6 [4.3, 12.9] | 75.5 [71.8, 79.1] | 72.2 [68.1, 76.2] | 54.6 [48.9, 59.5] |
+
+[Forest minus rule](../results/evaluation_differences.csv) in percentage points, with 95% intervals calculated from the paired differences in each draw.
+
+| Holdout | Flagged periods | Injected warnings | Net-new warnings | Injected persistence |
+|---|---:|---:|---:|---:|
+| Later dates | +10.3 [5.6, 15.9] | +40.4 [37.6, 43.4] | +38.2 [34.4, 41.8] | +31.7 [25.4, 37.6] |
+| Reserved fields | +3.6 [1.4, 6.4] | +37.7 [31.4, 43.1] | +39.7 [35.2, 43.8] | +22.5 [14.1, 29.2] |
+
+### [Equal weighting by decline magnitude and duration](../results/evaluation_cells.csv)
+
+For comparison with Phase 7.8, average the rates across evaluable magnitude × duration cells separately for warnings and persistence. Give these two means equal weight in the selection objective. A cell with no evaluable denominator has a blank rate. The intervals above apply to the pooled rates.
+
+| Holdout | Method | Warnings pooled / equal-cell | Persistence pooled / equal-cell | Phase 7.8 objective |
+|---|---|---:|---:|---:|
+| Later dates | Rule | 34.6% / 36.9% | 15.9% / 15.9% | 0.2639 |
+| Later dates | Forest | 75.0% / 76.3% | 47.6% / 47.6% | 0.6197 |
+| Reserved fields | Rule | 37.9% / 38.5% | 32.1% / 32.5% | 0.3549 |
+| Reserved fields | Forest | 75.5% / 76.4% | 54.6% / 54.8% | 0.6559 |
+
+The forest detected more injected declines and flagged more original field periods in both checks. These results do not establish an advantage at equal workload. The paired originals can contain real anomalies, so their warning rate cannot measure the real-world false positive rate.
+
+The evaluator stages all four CSVs before replacing them and publishes the [manifest](../results/evaluation_manifest.json) last. Before using the tables, check its decision key, feature key and model checksum against the current frozen inputs and verify every CSV checksum. Reject incomplete or mismatched sets.

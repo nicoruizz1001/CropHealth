@@ -176,6 +176,15 @@ def frozen_selection(path, inputs):
     return decision
 
 
+def frozen_inputs(project, plan, real, train):
+    """Reconstruct the settings and provenance shared by scoring and the audit."""
+    policy = project["alert_calibration"].copy()
+    policy["spread_threshold"] = float(train.within_field_spread.quantile(policy["spread_quantile"]))
+    return dict(policy=policy, baseline_rules=plan["baseline_rules"], feature_key=real.attrs["feature_key"],
+                model_sha256=sha256(OUTPUT / "isolation_forest.joblib"),
+                scoring_code_sha256=code_version([Path(__file__)]))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stage", choices=["calibrate", "score"])
@@ -184,16 +193,11 @@ def main():
     plan, _ = load_benchmark(project)
     models, real = load_models(project, plan)
     train, _ = development_rows(real, plan)
-    policy = project["alert_calibration"].copy()
-    policy["spread_threshold"] = float(train.within_field_spread.quantile(policy["spread_quantile"]))
-    frozen_inputs = dict(policy=policy, baseline_rules=plan["baseline_rules"],
-                         feature_key=real.attrs["feature_key"],
-                         model_sha256=sha256(OUTPUT / "isolation_forest.joblib"),
-                         scoring_code_sha256=code_version([Path(__file__)]))
+    inputs = frozen_inputs(project, plan, real, train)
     if args.stage == "calibrate":
-        original, pairs, events = read_inputs(plan, real, ["validation"], policy)
+        original, pairs, events = read_inputs(plan, real, ["validation"], inputs["policy"])
         selection, metrics, detail = calibrate(original, pairs, events, models, plan["baseline_rules"])
-        decision = {**frozen_inputs, **selection}
+        decision = {**inputs, **selection}
         decision["decision_key"] = request_hash(decision)
         write(metrics, RESULTS / "validation_comparison.csv")
         write(detail, RESULTS / "validation_injections.csv")
@@ -204,7 +208,7 @@ def main():
         print(selection)
         return
 
-    decision = frozen_selection(DECISION, frozen_inputs)
+    decision = frozen_selection(DECISION, inputs)
     original, pairs, _ = read_inputs(plan, real, TESTS, decision["policy"])
     for name, frame in (("holdout_scores", original), ("holdout_injection_scores", pairs)):
         result = score_both(frame, models, decision)

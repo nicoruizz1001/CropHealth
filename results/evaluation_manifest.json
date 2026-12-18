@@ -1,0 +1,13 @@
+{
+  "decision_key": "a4da72728862b293838ca6aa3972782e46e9e35f37b045a6560f4554067fe01a",
+  "feature_key": "ce3e6196fb18e65f0a293485d021f22ef69bf2dd62b26f8d50d54e3c58bc29ae",
+  "model_sha256": "1f66a0dddf0a6a13e31b667543624e88f009db366ab9ce0cc6af98dd3ebc63ae",
+  "random_seed": 42,
+  "resamples": 2000,
+  "csv_sha256": {
+    "evaluation_coverage.csv": "507107ad1419c4756b7ab699d463d447682e5e113b319fcc2b6ca4b21d17b38c",
+    "evaluation_holdouts.csv": "c32427e45795eb108a49cea907a6d00388196224a09eb4861ce19f92ddcbcc47",
+    "evaluation_cells.csv": "0905d7a4ec1ac9aa903981af8f824d9b1c6602307d385e8bc3ebf1271ecd9a96",
+    "evaluation_differences.csv": "dc2f4af7febc736e60ec0575b3de5021fad7986d2b5b271c93c751703cb1ca37"
+  }
+}
