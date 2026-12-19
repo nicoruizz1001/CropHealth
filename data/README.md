@@ -525,6 +525,17 @@ Each rate pair lists **statistical rule / relative forest**. A drop of 0.10 lowe
 
 On reserved fields, every rule warning for a 0.05 drop also occurred on the paired original. The forest added 93 warnings across those three durations. For a 0.20 drop lasting three periods, both methods warned on all 97 events. The rule reached persistence on all 97 and the forest on 89.
 
+### [Declines labelled as recoveries](../results/evaluation_recovery.csv)
+
+The frozen forest checks for recovery before it checks for a negative anomaly. When the peer difference improves by at least 0.05 in one step, the recovery label can block an alert even if the field is still at least 0.05 below its peers. The table counts eligible periods that met both conditions and scored strictly above the frozen cutoff. Counts refer to periods, so a single event can contribute more than one. The unmodified copies repeat field periods across events.
+
+| Holdout | Observed originals | Paired originals | Injected copies |
+|---|---:|---:|---:|
+| Later dates | 0/126 | 0/756 | 19/756 |
+| Reserved fields | 3/139 | 51/1,998 | 95/1,998 |
+
+For the three-period 0.20 declines on reserved fields, recovery blocked 22 of 291 injected periods. Their mean peer difference was −0.225. In all eight events that missed persistence, the middle period was one of these recoveries. That broke the two-period streak despite a warning at onset. Giving a continuing deficit priority over recovery is a candidate for testing after Phase 8. The frozen results retain the original ordering.
+
 ### [When alerts first appeared](../results/evaluation_holdouts.csv)
 
 Delay counts ten-day steps from onset through the last injected period. Zero means the first affected composite triggered a warning. The mean includes only detected events. Missed warnings have a blank delay. A persistence miss means a window was long enough for two consecutive qualifying periods but never reached that threshold. A warning miss can also be a persistence miss.
@@ -539,6 +550,7 @@ Delay counts ten-day steps from onset through the last injected period. Zero mea
 The event table distinguishes three ways an alert may already exist.
 
 - `prior_warning` checks the immediately preceding period for that field and method in the same holdout. A blank means the preceding period was unavailable or outside the holdout. Of 189 later-date events with an eligible prior period, neither method flagged any beforehand. Of 873 such reserved-field events, the rule flagged 42 and the forest flagged 54.
+- `prior_rule_status_full_season` looks back exactly ten days in the verified statistical benchmark across split boundaries. It supplies a status for all 567 previously blank rule events. The 378 later-date events had a normal validation period immediately before onset. Of the 189 reserved-field events, 108 had insufficient data and 81 were outside the active window. Only the 378 normal statuses establish that a scorable predecessor did not warn. The forest has no frozen scores outside the holdouts, so its missing prior warnings remain blank.
 - `original_warning_at_onset` checks the paired original at offset zero. The rule and forest already warned on 15 and 54 later-date events and 51 and 72 reserved-field events, respectively.
 - `original_warning` covers the entire unmodified window. It determines which events can count as net-new warnings in Phase 8.2. A warning before onset does not extend an injected streak.
 
@@ -554,3 +566,87 @@ History is complete when the paired original at offset zero has both anomaly cha
 | Reserved fields | Forest | 666/861 (77.4%) | 136/201 (67.7%) | 296/516 | 56/129 |
 
 On reserved fields, the forest's warning rate was 9.7 percentage points lower with incomplete history. On later dates it was 2.3 points higher. The mix of fields, dates and durations differs between history groups, so these comparisons cannot isolate the effect of imputation.
+
+## Phase 8.4 review workload and sensitivity
+
+Run `python -m src.evaluate_holdouts` and then `python -m src.compare_alerts` after Phase 7.8. Both verify the frozen inputs and replay the saved models without refitting or recalibration. The [evaluation manifest](../results/evaluation_manifest.json) and [comparison manifest](../results/comparison_manifest.json) record CSV checksums and a combined hash of the four evaluation scripts. Settings are explored only on validation. The matched-workload analysis below is a separate post-hoc description.
+
+### [Review workload and score distributions](../results/evaluation_workload.csv)
+
+Each qualifying field period counts as one review, even if a field was flagged earlier. Percentiles include all eligible original scores, including recoveries. The rule score is negative robust Z. The forest score measures unusualness in either direction. Their numerical scales differ. The rule also requires a sufficiently large NDVI deficit and the forest requires a negative direction.
+
+| Holdout | Method | Reviews / eligible | Fields flagged | Watch / persistent | P10 | Median | P90 | P95 |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Later dates | Rule | 5/126 (4.0%) | 5 | 5 / 0 | −0.941 | 0.014 | 1.709 | 2.614 |
+| Later dates | Forest | 18/126 (14.3%) | 18 | 18 / 0 | 0.364 | 0.397 | 0.518 | 0.570 |
+| Reserved fields | Rule | 7/139 (5.0%) | 4 | 5 / 2 | −0.812 | 0.018 | 1.697 | 3.497 |
+| Reserved fields | Forest | 12/139 (8.6%) | 9 | 10 / 2 | 0.366 | 0.397 | 0.543 | 0.606 |
+
+### [Alert overlap](../results/evaluation_overlap.csv) and [individual cases](../results/evaluation_cases.csv)
+
+Match by field and period. Agreement on an alert includes a watch from one method and a persistent alert from the other. Jaccard overlap divides shared alerts by field periods flagged by either method. Unavailable periods are excluded from both the overlap and the normal comparison pool.
+
+| Holdout | Both | Rule only | Forest only | Neither | Unavailable | Jaccard |
+|---|---:|---:|---:|---:|---:|---:|
+| Later dates | 5 | 0 | 13 | 108 | 0 | 27.8% |
+| Reserved fields | 5 | 2 | 7 | 125 | 5 | 35.7% |
+
+- All later-date alerts occurred August 19–28. The forest flagged the same five fields as the rule plus fields 1, 10, 11, 20, 23, 31, 35, 37, 46, 47, 48, 50 and 69. All 13 additional fields fell short of the rule's robust Z requirement.
+- On reserved fields 6 and 41, the forest warned May 31 and reached persistence June 10. The rule first warned June 10 and reached persistence June 20. On June 20 the forest scores exceeded the cutoff, but both peer differences had improved by more than 0.05. The recovery label took priority even though NDVI still trailed peers by 0.198 and 0.180 respectively. This explains both rule-only periods.
+- The remaining forest-only cases were field 36 on July 20 and fields 2, 18, 57 and 66 on August 19. Each deficit was smaller than the rule's 0.15 NDVI threshold.
+
+Field numbers refer to `sample_rank` and dates to composite starts. The case table includes both scores, statuses, direction and history completeness for the Phase 8.5 imagery review. Disagreement alone cannot establish which alerts reflect a real crop problem.
+
+### [Post-hoc comparison at matched review volume](../results/evaluation_matched_workload.csv)
+
+At the same number of original reviews, the forest warned **less often on later dates** and **more often on reserved fields**. The reserved-field advantage for first warnings did not clearly extend to persistent alerts. This description uses the holdouts after scoring. It does not select settings or replace the frozen comparison.
+
+For each holdout, rank eligible negative-direction original periods by descending forest score. Keep as many as the rule reviewed, five of 126 later-date periods or seven of 139 reserved-field periods. Break score ties by field ID and then date. Apply the same rank boundary and negative-direction requirement to both versions of every event in that holdout. Two consecutive qualifying periods are still required for persistence. Net-new rates exclude windows where that method already warned on its paired original.
+
+Rates are percentages. Differences are forest minus rule in percentage points. Brackets give 95% intervals from the same 2,000 paired whole-field draws as Phase 8.2, conditional on each observed rank boundary. No draw selects a new boundary. The intervals describe field variation within one season.
+
+| Holdout | Endpoint | Rule | Forest | Difference |
+|---|---|---:|---:|---:|
+| Later dates | Warning | 34.6 [30.2, 39.0] | 28.2 [23.1, 33.9] | −6.3 [−9.2, −3.5] |
+| Later dates | Net-new warning | 30.9 [27.8, 34.2] | 24.2 [19.6, 28.9] | −6.7 [−10.0, −3.3] |
+| Later dates | Persistent | 15.9 [11.6, 20.1] | 7.9 [4.8, 11.1] | −7.9 [−12.2, −4.2] |
+| Reserved fields | Warning | 37.9 [33.1, 43.3] | 56.2 [51.0, 61.7] | +18.4 [12.0, 24.1] |
+| Reserved fields | Net-new warning | 32.5 [31.0, 34.5] | 52.7 [47.9, 57.7] | +20.2 [14.6, 25.8] |
+| Reserved fields | Persistent | 32.1 [29.3, 35.8] | 32.7 [28.7, 37.0] | +0.6 [−5.8, 6.2] |
+
+### [Validation-only sensitivity checks](../results/validation_sensitivity.csv)
+
+Change one setting at a time on the 63 development fields for July 20–August 8, except for the explicit joint threshold check. Earlier acquisitions supply only the dip detector's lookback and two lags. For measurement and peer changes, rebuild composites, peer differences and history at period close. Changing the NDVI of one target leaves its own reference peers unchanged, so each injected target can be rescored against those same peers. The default replay must reproduce the Phase 7 validation scores, statuses and paired outcomes before trying alternatives. Before varying the field inset, the configured inset must reproduce the median, P10, P90, valid fraction and valid pixel count exactly.
+
+The reference has 108 eligible original periods, zero reviews for both methods, and 459 paired decline events. The rule warned on 159 and the forest on 341. Every eligible event contributes once, matching the pooled Phase 8.2 definition. Workload includes newly eligible original periods. Detection uses only the original event list, excluding an entire pair if an offset becomes unavailable. Compare against `matched_baseline_rate` on the same remaining events. The table reports warning gains and losses separately. Persistence comparisons use windows long enough under both settings. Blank rates have no evaluable denominator.
+
+| Setting changed | Validation finding |
+|---|---|
+| Usable pixels per acquisition, 80% default | At 70%, five original periods became eligible and the forest added one review. At 90%, four periods and 24 events were lost. The forest flagged two original periods and warned on 317/435 events, versus 323/435 on the same events at baseline. This varies coverage after masking, with the cloud mask fixed. |
+| Minimum corn fraction, 90% default | Filtering the existing inventory to 95% and 98% retained 357 and 183 events. At 98%, the forest lost three warnings on matched events. Both the target and peer populations change. |
+| Field inset, 10 m default | Sampling the checked NDVI rasters inside 5 m and 20 m insets of the original polygons kept field membership fixed. The rule retained 159 warnings. The forest produced 336 and 351 warnings and required one and two original reviews, respectively. |
+| Minimum peers, 15 default | At 30, results were unchanged. At 45, the first validation period became unscorable. Only 189 one-period events remained. The forest lost 41 warnings on these events, and no persistence rate could be estimated. |
+| Feature choice | The saved augmented forest at the relative forest's numeric cutoff warned on 390/459 events and flagged three original periods. This changes workload because the models have different score distributions. The Phase 7.8 validation comparison reports separately calibrated cutoffs. |
+| Alert thresholds | Changing the rule's NDVI threshold to −0.13 or −0.20 produced 179 or 86 warnings. Robust Z cutoffs of −1.5 and −2.5 left the 159 warnings unchanged. Forest cutoffs of 0.40 and 0.45 produced 368 and 285 warnings and required three and zero original reviews. |
+| Persistence, two periods by default | Of 135 two-period events, 48 rule and 109 forest warnings occurred at least once. Requiring two consecutive hits reduced these to 45 and 76. Three-period persistence cannot be assessed with two validation periods. |
+
+**Why robust Z mattered on the holdout.** Both the NDVI deficit and robust Z conditions must pass. On validation, every injected period meeting the −0.15 NDVI threshold had robust Z at or below −6.23. Moving the Z cutoff between −1.5 and −2.5 therefore had no effect. Jointly relaxing the NDVI and Z thresholds to −0.13 and −1.5 yielded the same 179 warnings as changing NDVI to −0.13 alone. In the unmodified August holdout, the most negative robust Z among the 13 forest-only cases was −1.526. None passed −2, and 12 also missed the NDVI threshold.
+
+**Recovery and spread.** The current policy checks improvement before the remaining deficit. A validation-only option applied recovery only when the peer difference was above −0.05. That produced 343 warnings and 89 persistent detections, up from 341 and 76. Raising the recovery-change threshold from 0.05 to 0.08 yielded the same counts. Lowering it to 0.03 yielded 341 warnings and 61 persistent detections. All three alternatives kept zero original reviews. Moving the training spread quantile from 0.95 to 0.90 or 0.99 left detection unchanged because the spread label comes after the negative-direction check. Testing a revised recovery rule is a candidate for after Phase 8. No alternative was applied to the frozen predictions.
+
+### [Validation operating curve](../results/validation_operating_curve.csv)
+
+The sweep uses the same 108 eligible original periods, 459 paired events and 135 persistence-evaluable events at every point. It varies only the NDVI threshold for the rule, holding robust Z at −2, or the score cutoff for the forest, keeping its direction requirement. Net-new rates condition on the paired original having no warning at that point. Only three original validation rows had negative forest direction, so the forest cannot exceed three reviews here even at a permissive cutoff.
+
+| Method | Threshold or cutoff | Original reviews | Warnings | Persistent detections |
+|---|---:|---:|---:|---:|
+| Rule, frozen | −0.15 | 0 | 159 | 45 |
+| Forest, frozen | 0.414605 (rounded) | 0 | 341 | 76 |
+| Rule | −0.08 | 1 | 320 | 82 |
+| Forest | 0.414 | 1 | 344 | 77 |
+| Rule | −0.04 | 3 | 416 | 104 |
+| Forest | 0.400 | 3 | 368 | 83 |
+
+Several thresholds can have the same review count but different detection rates. For example, at one review the rule warned on 320 events at −0.08 and 365 at −0.06. The grid illustrates this uncertainty and does not choose a replacement cutoff.
+
+These are sensitivity checks on one season. The added forest detections came with more original reviews in both holdouts. Keep the frozen comparison and the statistical dashboard default unchanged.

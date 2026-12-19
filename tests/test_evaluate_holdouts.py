@@ -6,8 +6,9 @@ import pandas as pd
 import pytest
 
 from src.benchmark_injection import METHOD
-from src.download_imagery import sha256
-from src.evaluate_holdouts import REPORTS, bootstrap_rates, evaluate, paired_outcomes, publish
+from src.download_imagery import request_hash, sha256
+from src.evaluate_holdouts import (REPORTS, bootstrap_rates, evaluate, full_season_prior,
+                                   paired_outcomes, publish, rank_at_budget, recovery_counts)
 
 
 @pytest.fixture
@@ -185,6 +186,7 @@ def test_publication_preserves_previous_set_on_failure(tmp_path, monkeypatch, fa
     before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
     manifest = json.loads(before["evaluation_manifest.json"])
     assert manifest["csv_sha256"] == {name: sha256(tmp_path / name) for name in REPORTS}
+    assert len(manifest["evaluation_code_sha256"]) == 64
     replace, write = Path.replace, pd.DataFrame.to_csv
 
     def blocked_replace(path, dest):
@@ -204,3 +206,42 @@ def test_publication_preserves_previous_set_on_failure(tmp_path, monkeypatch, fa
     with pytest.raises(OSError):
         publish(frames[::-1], {"decision_key": "new"}, tmp_path)
     assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+
+
+def test_prior_rule_status_crosses_split_without_overwriting_prior_warning():
+    baseline = pd.DataFrame(dict(field_id=["a", "b"], period_start=pd.Timestamp("2025-07-30"),
+                                 split="validation", alert_status=["watch", "insufficient data"]))
+    detail = pd.DataFrame(dict(field_id=["a", "a", "b", "b"], method=[METHOD, "relative"] * 2,
+                               onset=pd.Timestamp("2025-08-09"), prior_warning=pd.NA))
+    with pytest.raises(SystemExit, match="Stale"):
+        full_season_prior(detail, baseline, {})
+    baseline.attrs["benchmark_key"] = request_hash({})
+    enriched = full_season_prior(detail, baseline, {})
+    assert enriched.prior_warning.isna().all()
+    assert enriched.prior_rule_status_full_season.dropna().tolist() == ["watch", "insufficient data"]
+    assert enriched.loc[enriched.method.eq("relative"), "prior_rule_status_full_season"].isna().all()
+
+
+def test_workload_rank_limits_originals_and_applies_same_boundary_to_copies():
+    rows = pd.DataFrame(dict(field_id=list("bacde"), period_start=pd.Timestamp("2025-08-09"),
+                             eligible=[True, True, True, True, False], anomaly_score=[0.5, 0.5, 0.7, 0.4, 1.0],
+                             direction=["negative", "negative", "recovery", "negative", "negative"]))
+    copies = rows.assign(anomaly_score=[0.6, 0.5, 0.8, 0.55, 1.0])
+    original, pairs = rank_at_budget(rows, copies, 1)
+    assert original[original.qualifying].field_id.tolist() == ["a"]
+    assert pairs[pairs.qualifying].field_id.tolist() == ["b", "a", "d"]
+    assert not rank_at_budget(rows, copies, 0)[1].qualifying.any()
+    assert "qualifying" not in rows and "qualifying" not in copies
+    with pytest.raises(ValueError, match="budget"):
+        rank_at_budget(rows, copies, 4)
+
+
+def test_recovery_counts_require_high_score_and_material_deficit():
+    decision = dict(variant="relative", cutoff=0.5, policy=dict(minimum_peer_difference=0.05))
+    rows = pd.DataFrame(dict(split="time_test", method="relative", eligible=True,
+                             direction=["recovery"] * 3 + ["negative"],
+                             anomaly=[-0.05, -0.1, -0.04, -0.1], anomaly_score=[0.6, 0.5, 0.6, 0.6]))
+    pairs = rows.assign(magnitude=0.20, duration=3, version="injected")
+    counts = recovery_counts(rows, pairs, decision)
+    assert counts.suppressed_periods.tolist() == [1, 1, 1]
+    assert counts.mean_suppressed_anomaly.eq(-0.05).all()

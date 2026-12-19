@@ -1,0 +1,7 @@
+split,analysis,eligible,reviews,review_rate,events,metric,rule,forest,difference,rule_ci_low,rule_ci_high,forest_ci_low,forest_ci_high,difference_ci_low,difference_ci_high
+time_test,post_hoc,126,5,0.039683,567,injected_warning_rate,0.345679,0.282187,-0.063492,0.301587,0.389771,0.231041,0.338624,-0.091711,-0.035273
+time_test,post_hoc,126,5,0.039683,567,net_new_warning_rate,0.309125,0.242086,-0.067039,0.278085,0.342441,0.195607,0.288776,-0.100058,-0.033140
+time_test,post_hoc,126,5,0.039683,567,injected_persistence_rate,0.158730,0.079365,-0.079365,0.116402,0.201058,0.047619,0.111243,-0.121693,-0.042328
+field_test,post_hoc,139,7,0.050360,1062,injected_warning_rate,0.378531,0.562147,0.183616,0.330556,0.432555,0.509916,0.616761,0.119883,0.240748
+field_test,post_hoc,139,7,0.050360,1062,net_new_warning_rate,0.325153,0.527439,0.202286,0.310008,0.344548,0.478707,0.577316,0.145645,0.258356
+field_test,post_hoc,139,7,0.050360,1062,injected_persistence_rate,0.320930,0.327132,0.006202,0.293023,0.358149,0.287299,0.369710,-0.058343,0.062319

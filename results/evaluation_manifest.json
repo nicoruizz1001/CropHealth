@@ -4,6 +4,7 @@
   "model_sha256": "1f66a0dddf0a6a13e31b667543624e88f009db366ab9ce0cc6af98dd3ebc63ae",
   "random_seed": 42,
   "resamples": 2000,
+  "evaluation_code_sha256": "3ee6ecdc0555c697f7a38b12a5e443351b41e58ef4feb809262bbd6fa0e74d57",
   "csv_sha256": {
     "evaluation_coverage.csv": "507107ad1419c4756b7ab699d463d447682e5e113b319fcc2b6ca4b21d17b38c",
     "evaluation_holdouts.csv": "488a44e87d842f743143bef1be6a37719c9f9995bb470bd6b62db2cf85c36095",
@@ -11,6 +12,8 @@
     "evaluation_differences.csv": "dc2f4af7febc736e60ec0575b3de5021fad7986d2b5b271c93c751703cb1ca37",
     "evaluation_history.csv": "016738e72749dfc583bda30e23b8eb37c6b99b4363aadc6aee53c456c0a5d9ec",
     "evaluation_history_cells.csv": "6584e916493bb6026ad5fa4e84f52c40b622e379f6cd0b16751900414357a8ff",
-    "evaluation_events.csv": "df447f262b3e016bf3c5a47c070fb32547a58ea9a215ea9be00c43a48143ecac"
+    "evaluation_events.csv": "b20ca188adb9a09a6eb98781ed39d32476038b059fe427deec7ee8cdbc8b1bf8",
+    "evaluation_recovery.csv": "b2126c20af56ac916ccab1cd6afe47f29bec907f33b5b90b8ec49f4c522476d1",
+    "evaluation_matched_workload.csv": "41566ee136dfa01e3558495eac2440b34a13c55c614ab9f80c68a3857ef8def4"
   }
 }

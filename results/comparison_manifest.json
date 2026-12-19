@@ -1,0 +1,16 @@
+{
+  "decision_key": "a4da72728862b293838ca6aa3972782e46e9e35f37b045a6560f4554067fe01a",
+  "feature_key": "ce3e6196fb18e65f0a293485d021f22ef69bf2dd62b26f8d50d54e3c58bc29ae",
+  "model_sha256": "1f66a0dddf0a6a13e31b667543624e88f009db366ab9ce0cc6af98dd3ebc63ae",
+  "fields_sha256": "ef266b32602c76d641a5089104670034d16eb8505e4b0526b5c97e8d538fa356",
+  "geometry_sha256": "c8692604c321d91f4b06c53ad7c4c7d97c435fabbb3f9b9c80be866596bd33fc",
+  "sensitivity_split": "validation",
+  "evaluation_code_sha256": "3ee6ecdc0555c697f7a38b12a5e443351b41e58ef4feb809262bbd6fa0e74d57",
+  "csv_sha256": {
+    "evaluation_workload.csv": "c433cdc8ad8db718d8892331c535eedac208663f0806843cc06b484bf596d6bd",
+    "evaluation_overlap.csv": "b2835deeb9d96965fa5bb26fa124f8cc66583f0d9a250102501e704e2d97698c",
+    "evaluation_cases.csv": "ed31c5da560156fe1847ff2aa474e2b4d3bb91ef63a8cb4341ea0ef809306ce2",
+    "validation_sensitivity.csv": "76834d93eeded3222e464412984b6ce1c9fbd4e1692a00dd99cb8044a3a0e394",
+    "validation_operating_curve.csv": "b7d15921077123ae4af7719a0e437cbd84ef7a690eda367371824ee606945cf2"
+  }
+}

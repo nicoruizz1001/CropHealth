@@ -12,7 +12,8 @@ from src.anomaly_detection import TEN_DAYS
 from src.benchmark_injection import METHOD, endpoints
 from src.download_imagery import request_hash, sha256
 from src.field_selection import RESULTS
-from src.score_isolation_forest import DECISION, TESTS, frozen_selection
+from src.process_ndvi import code_version
+from src.score_isolation_forest import DECISION, OUTPUT, TESTS, frozen_selection
 from src.validate_benchmark import validate
 
 
@@ -105,7 +106,39 @@ def grouped_summary(events, columns):
 RESAMPLES = 2000
 REPORTS = ("evaluation_coverage.csv", "evaluation_holdouts.csv", "evaluation_cells.csv",
            "evaluation_differences.csv", "evaluation_history.csv", "evaluation_history_cells.csv",
-           "evaluation_events.csv")
+           "evaluation_events.csv", "evaluation_recovery.csv", "evaluation_matched_workload.csv")
+
+
+def full_season_prior(detail, baseline, plan):
+    """Look back exactly one period across splits, retaining the baseline's actual status."""
+    if baseline.attrs.get("benchmark_key") != request_hash(plan):
+        raise SystemExit("Stale benchmark baseline. Run python -m src.benchmark_baseline.")
+    previous = baseline.assign(onset=baseline.period_start + TEN_DAYS, method=METHOD)
+    keys = ["method", "field_id", "onset"]
+    status = previous.set_index(keys).alert_status.rename("prior_rule_status_full_season")
+    return detail.join(status, on=keys, validate="many_to_one")
+
+
+def recovery_counts(scores, pairs, decision):
+    """Count suppressed forest periods. Paired originals repeat across simulated windows."""
+    variant = decision["variant"]
+    gap = decision["policy"]["minimum_peer_difference"]
+    records = []
+
+    def record(group, scope, **labels):
+        blocked = group[group.direction.eq("recovery") & group.anomaly.le(-gap)
+                        & group.anomaly_score.gt(decision["cutoff"])]
+        records.append(dict(scope=scope, **labels, eligible_periods=len(group),
+                            suppressed_periods=len(blocked), mean_suppressed_anomaly=blocked.anomaly.mean()))
+
+    for split, group in scores[scores.method.eq(variant) & scores.eligible].groupby("split"):
+        record(group, "observed", split=split, version="original")
+    eligible = pairs[pairs.method.eq(variant) & pairs.eligible]
+    for (split, version), group in eligible.groupby(["split", "version"]):
+        record(group, "paired", split=split, version=version)
+        for (magnitude, duration), cell in group.groupby(["magnitude", "duration"]):
+            record(cell, "cell", split=split, version=version, magnitude=magnitude, duration=duration)
+    return pd.DataFrame(records)
 
 
 def bootstrap_rates(rows, events, fields, draws):
@@ -130,6 +163,60 @@ def bootstrap_rates(rows, events, fields, draws):
 def interval(samples):
     valid = samples[np.isfinite(samples)]
     return np.quantile(valid, [0.025, 0.975]) if len(valid) else (np.nan, np.nan)
+
+
+def rank_at_budget(original, targets, budget):
+    """Freeze the last accepted original rank, breaking ties by field and then date."""
+    candidates = original[original.eligible & original.direction.eq("negative")].sort_values(
+        ["anomaly_score", "field_id", "period_start"], ascending=[False, True, True])
+    if not 0 <= budget <= len(candidates):
+        raise ValueError("Not enough negative forest candidates to match the rule budget.")
+    if not budget:
+        return original.assign(qualifying=False), targets.assign(qualifying=False)
+    boundary = candidates.iloc[budget - 1]
+
+    def ranked(rows):
+        earlier = rows.field_id.lt(boundary.field_id) | (
+            rows.field_id.eq(boundary.field_id) & rows.period_start.le(boundary.period_start))
+        within = rows.anomaly_score.gt(boundary.anomaly_score) | (
+            rows.anomaly_score.eq(boundary.anomaly_score) & earlier)
+        return rows.assign(qualifying=rows.eligible & rows.direction.eq("negative") & within)
+
+    return ranked(original), ranked(targets)
+
+
+def matched_workload(plan, scores, pairs, variant):
+    """Post-hoc only. Apply the same original rank boundary to every copy in a split."""
+    rng = np.random.default_rng(plan["seed"])
+    records = []
+    for split in TESTS:
+        rows = scores[scores.split.eq(split) & scores.eligible]
+        fields = sorted(scores.loc[scores.split.eq(split), "field_id"].unique())
+        draws = rng.integers(len(fields), size=(RESAMPLES, len(fields)))
+        targets = pairs[pairs.split.eq(split)]
+        targets = targets[targets.groupby("event_id").eligible.transform("all")]
+        rule = rows[rows.method.eq(METHOD)]
+        budget = int(rule.qualifying.sum())
+        forest, ranked = rank_at_budget(rows[rows.method.eq(variant)], targets[targets.method.eq(variant)], budget)
+        if len(forest) != len(rule) or forest.qualifying.sum() != budget:
+            raise ValueError("Matched workloads must have identical eligible and flagged counts.")
+        paired = pd.concat([targets[targets.method.eq(METHOD)], ranked], ignore_index=True)
+        events = paired_outcomes(paired, pd.concat([rule, forest]), plan["baseline_rules"]["persistent_periods"])
+        estimates, samples = {}, {}
+        for method, original in ((METHOD, rule), (variant, forest)):
+            group = events[events.method.eq(method)]
+            estimates[method] = event_summary(group)
+            samples[method] = bootstrap_rates(original, group, fields, draws)
+        for metric in ("injected_warning_rate", "net_new_warning_rate", "injected_persistence_rate"):
+            base, matched = estimates[METHOD][metric], estimates[variant][metric]
+            record = dict(split=split, analysis="post_hoc", eligible=len(rule), reviews=budget,
+                          review_rate=budget / len(rule), events=len(events) // 2, metric=metric,
+                          rule=base, forest=matched, difference=matched - base)
+            for label, sample in (("rule", samples[METHOD][metric]), ("forest", samples[variant][metric]),
+                                  ("difference", samples[variant][metric] - samples[METHOD][metric])):
+                record[f"{label}_ci_low"], record[f"{label}_ci_high"] = interval(sample)
+            records.append(record)
+    return pd.DataFrame(records)
 
 
 def evaluate(plan, windows, scores, pairs):
@@ -190,16 +277,18 @@ def evaluate(plan, windows, scores, pairs):
             pd.DataFrame(differences), history, history_cells, detail)
 
 
-def publish(tables, provenance, directory):
+def publish(tables, provenance, directory, *, reports=REPORTS, marker="evaluation_manifest.json"):
     """Stage the full set, publish the hash manifest last and roll back replacement errors."""
     with TemporaryDirectory(dir=directory) as tmp:
         stage = Path(tmp)
-        for name, frame in zip(REPORTS, tables, strict=True):
+        for name, frame in zip(reports, tables, strict=True):
             frame.to_csv(stage / name, index=False, date_format="%Y-%m-%d", float_format="%.6f")
-        manifest = dict(provenance, csv_sha256={name: sha256(stage / name) for name in REPORTS})
-        marker = "evaluation_manifest.json"
+        scripts = [Path(__file__).with_name(name) for name in (
+            "evaluate_holdouts.py", "validate_benchmark.py", "compare_alerts.py", "validation_sensitivity.py")]
+        manifest = dict(provenance, evaluation_code_sha256=code_version(scripts),
+                        csv_sha256={name: sha256(stage / name) for name in reports})
         (stage / marker).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        names = [*REPORTS, marker]
+        names = [*reports, marker]
         backups = stage / "previous"
         backups.mkdir()
         for name in names:
@@ -227,8 +316,13 @@ def main():
         raise SystemExit("Frozen selection changed during evaluation.")
     provenance = dict(decision_key=scores.attrs["decision_key"], feature_key=decision["feature_key"],
                       model_sha256=decision["model_sha256"], random_seed=plan["seed"], resamples=RESAMPLES)
-    publish(tables, provenance, RESULTS)
-    counts, metrics, cells, _, history, history_cells, _ = tables
+    counts, metrics, cells, _, history, history_cells, detail = tables
+    detail = full_season_prior(detail, pd.read_parquet(OUTPUT / "field_alerts.parquet"), plan)
+    recovery = recovery_counts(scores, pairs, decision)
+    matched = matched_workload(plan, scores, pairs, decision["variant"])
+    publish((*tables[:-1], detail, recovery, matched), provenance, RESULTS)
+    print(detail[detail.prior_warning.isna()].groupby("split").prior_rule_status_full_season.value_counts())
+    print(matched.to_string(index=False))
     print(counts.to_string(index=False))
     print(metrics[["split", "method", "net_new_warnings", "original_persistent"]].to_string(index=False))
     print(history[["split", "method", "history_complete", "eligible_events", "injected_warnings",
