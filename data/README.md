@@ -707,6 +707,7 @@ From the threshold:
 
 - Fields 3 and 63 became persistent in June, and field 4 stayed persistent for a third period.
 - Fields 14, 17, 19, 29, 32 and 62 went on watch for June 10–19 only. Each rests on one image.
+- The added June 20–29 alerts for fields 3 and 63 and the June 30–July 9 alert for field 4 each depend on one image. Dropping it would bring the gap within 0.10. For field 4 that image is partly cloudy and passed just under the haze limit ([case study](../docs/case_study.md)).
 
 The field 51 alert for July 10–19 in the v1 benchmark is gone, consistent with cloud. Persistence still means two ten-day periods, not twenty days of evidence. Seven of the nine persistent episodes rest on images 3–8 days apart. The six late August watches cannot be followed up inside the active window.
 
@@ -756,23 +757,6 @@ The forest trailed robust Z at every budget. It beat the rule and the gap at 2.5
 
 ## Reproduce v2 offline
 
-```powershell
-python -m src.process_ndvi --season
-python -m src.field_aggregation
-python -m src.anomaly_detection
-python -m src.anomaly_report
-python -m src.benchmark
-python -m src.benchmark_baseline
-python -m src.benchmark_injection
-python -m src.features
-python -m src.train_isolation_forest
-python -m src.score_isolation_forest calibrate
-python -m src.score_isolation_forest score
-python -m src.evaluate_holdouts
-python -m src.compare_alerts
-python -m src.block_benchmark
-python -m src.comparison_report
-python -m src.validate_benchmark
-```
+`python run_pipeline.py` runs every offline stage in order and skips those already up to date. See the [main README](../README.md#run).
 
 The v1 imagery review was not repeated. Its notes are tied to v1 evidence, so `src.review_imagery` needs a new `--prepare` review before it can publish v2 panels.
