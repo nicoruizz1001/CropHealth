@@ -1,0 +1,4 @@
+method,eligible,reviews,events,warning_rate,persistence_rate,objective,cutoff
+phase6_rule,105,0,441,0.355556,0.333333,0.344444,
+relative,105,0,441,0.731746,0.634921,0.683333,0.425964
+augmented,105,0,441,0.769841,0.666667,0.718254,0.520427

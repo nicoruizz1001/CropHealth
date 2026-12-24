@@ -50,6 +50,11 @@ project:
     # residual cloud artifact: kept in field_observations, excluded from composites.
     temporal_dip_drop: 0.10
     temporal_dip_window_days: 10
+    # Haze that SCL misses. The index B02 - 0.5 * B04 stays low over soil and canopy. A field is
+    # hazy when its 90th percentile exceeds that date's clear reference by more than the limit.
+    # The ceiling keeps a scene that is hazy everywhere from setting its own reference.
+    haze_excess_max: 0.025
+    haze_reference_ceiling: 0.03
   anomaly_detection:
     # Inclusive dates, assigned by the midpoint of each composite.
     active_start: "2025-06-01"
@@ -67,6 +72,13 @@ project:
       time_test: 2
     decline_magnitudes: [0.05, 0.10, 0.20]
     durations_periods: [1, 2, 3]
+  block_benchmark:
+    # Exploratory v2 comparison. Fields closer than this share a block and a fold.
+    block_distance_m: 50
+    folds: 5
+    inner_folds: 4
+    # Share of original field periods to review. The first is the primary comparison.
+    review_budgets: [0.05, 0.025, 0.10]
   isolation_forest:
     n_estimators: 200
     max_samples: auto

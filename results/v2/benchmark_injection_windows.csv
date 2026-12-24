@@ -1,0 +1,8 @@
+split,duration,candidates,evaluable,missing measurement,unscorable baseline,calendar gap
+field_test,1,144,139,5,0,0
+field_test,2,128,118,10,0,0
+field_test,3,112,97,15,0,0
+time_test,1,126,126,0,0,0
+time_test,2,63,63,0,0,0
+validation,1,126,105,21,0,0
+validation,2,63,42,21,0,0

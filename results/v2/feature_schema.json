@@ -1,0 +1,31 @@
+{
+  "feature_key": "224683007d63d2ba2b4c2a8cad3154947b9fd9f6900758b5591573d79f527810",
+  "feature_sets": {
+    "relative": [
+      "anomaly",
+      "anomaly_change",
+      "trailing_anomaly_std",
+      "within_field_spread"
+    ],
+    "augmented": [
+      "anomaly",
+      "anomaly_change",
+      "trailing_anomaly_std",
+      "within_field_spread",
+      "ndvi_median",
+      "season_day"
+    ]
+  },
+  "optional": [
+    "anomaly_change",
+    "trailing_anomaly_std"
+  ],
+  "diagnostics": [
+    "valid_observations",
+    "mean_valid_fraction",
+    "max_valid_fraction",
+    "peer_count"
+  ],
+  "history_periods": 3,
+  "features_sha256": "a49a46f5150edff33263e805ac03f62ea6ceb5ef38deb3bafb4f54c1417b1bee"
+}

@@ -1,0 +1,3 @@
+split,eligible,unavailable,neither,both,rule_only,forest_only,union,jaccard
+time_test,126,0,107,5,0,14,19,0.263158
+field_test,139,5,124,5,0,10,15,0.333333

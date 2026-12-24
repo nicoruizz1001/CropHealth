@@ -8,7 +8,7 @@ import pytest
 from src.benchmark_injection import METHOD
 from src.download_imagery import request_hash, sha256
 from src.evaluate_holdouts import (REPORTS, bootstrap_rates, evaluate, full_season_prior,
-                                   paired_outcomes, publish, rank_at_budget, recovery_counts)
+                                   paired_outcomes, publish, rank_at_budget)
 
 
 @pytest.fixture
@@ -234,14 +234,3 @@ def test_workload_rank_limits_originals_and_applies_same_boundary_to_copies():
     assert "qualifying" not in rows and "qualifying" not in copies
     with pytest.raises(ValueError, match="budget"):
         rank_at_budget(rows, copies, 4)
-
-
-def test_recovery_counts_require_high_score_and_material_deficit():
-    decision = dict(variant="relative", cutoff=0.5, policy=dict(minimum_peer_difference=0.05))
-    rows = pd.DataFrame(dict(split="time_test", method="relative", eligible=True,
-                             direction=["recovery"] * 3 + ["negative"],
-                             anomaly=[-0.05, -0.1, -0.04, -0.1], anomaly_score=[0.6, 0.5, 0.6, 0.6]))
-    pairs = rows.assign(magnitude=0.20, duration=3, version="injected")
-    counts = recovery_counts(rows, pairs, decision)
-    assert counts.suppressed_periods.tolist() == [1, 1, 1]
-    assert counts.mean_suppressed_anomaly.eq(-0.05).all()

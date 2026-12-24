@@ -1,0 +1,18 @@
+{
+  "decision_key": "99d2979d8292320daedacf99c191cf818bebec094ede2ac77133f4676d50bfae",
+  "feature_key": "224683007d63d2ba2b4c2a8cad3154947b9fd9f6900758b5591573d79f527810",
+  "model_sha256": "78ca2bc401e55b800e7dd5c5d514beb4f8be4bc056c60055b512205416aa80fe",
+  "random_seed": 42,
+  "resamples": 2000,
+  "evaluation_code_sha256": "895b31237ddd5ec53493dd79d40e3438da5e7ef199985a7227ef6fa073bae4e5",
+  "csv_sha256": {
+    "evaluation_coverage.csv": "507107ad1419c4756b7ab699d463d447682e5e113b319fcc2b6ca4b21d17b38c",
+    "evaluation_holdouts.csv": "f1ecaafef80514ff5f353a585ca693d88fc36663dcf467dc84d9e1d09bad1080",
+    "evaluation_cells.csv": "da0a6eae39083c6fdeb3d3ac71a74a9b608e875ded5b410a34a38a25f98f2836",
+    "evaluation_differences.csv": "fb6a69016cc6965b12f78ad349a346b9734fbd5c07def4560c71b9227e02d0fa",
+    "evaluation_history.csv": "13934e9ecdda933a449ddd192bb4458f0196a8050c2cfc90fb2a67874a852f26",
+    "evaluation_history_cells.csv": "e7981f7ef089c99ebebab1af8e42e17df03ae9a8370c5def8d2405bcf07abb6e",
+    "evaluation_events.csv": "e3aad57dac7ef51d7ca42be97d6bba8cc6269c51fa3ed46d3b98be72f7cf9889",
+    "evaluation_matched_workload.csv": "1ab7c196fa768ae539de071a0723a021ec8d00df6b05997763ee391e04c6ad00"
+  }
+}

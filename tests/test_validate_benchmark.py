@@ -17,8 +17,8 @@ from src import validate_benchmark as audit
 from src import validation_sensitivity as sensitivity
 from src.download_imagery import request_hash, sha256
 from src.evaluate_holdouts import evaluate
-from src.field_aggregation import composites
-from src.field_selection import read_project
+from src.field_aggregation import composites, write_tables
+from src.field_selection import inventory_hash, read_project
 
 
 def write_inset_inputs(tmp_path, monkeypatch, project, fields, raw):
@@ -47,7 +47,7 @@ def write_inset_inputs(tmp_path, monkeypatch, project, fields, raw):
             files[name] = dict(path=str(path), sha256=sha256(path))
         source = dict(status="ok", files={}, grid=vars(grid), product_ids=["p"])
         manifest["observations"][date] = source
-        key = sensitivity.processing_key(source, project, sha256(gpkg))
+        key = sensitivity.processing_key(source, project, inventory_hash(gpkg))
         summary[date] = dict(date=date, files=files, processing_key=key, product_ids=["p"])
     monkeypatch.setattr(sensitivity, "load_manifest", lambda: manifest)
     monkeypatch.setattr(sensitivity, "SUMMARY", tmp_path / "summary.json")
@@ -80,11 +80,11 @@ def temporary_pipeline(tmp_path, monkeypatch):
     raw = fields.merge(pd.DataFrame({"acquisition_date": dates}), how="cross")
     raw["ndvi_median"] = 0.34 + raw.sample_rank * 0.07 + raw.acquisition_date.dt.day * 0.001
     raw = raw.assign(ndvi_p10=raw.ndvi_median, ndvi_p90=raw.ndvi_median, corn_fraction=0.99,
-                     quality_pass=True, valid_fraction=1.0, valid_pixels=144, temporal_dip=False)
+                     quality_pass=True, valid_fraction=1.0, valid_pixels=144, temporal_dip=False, haze=False)
     write_inset_inputs(tmp_path, monkeypatch, project, fields, raw)
     raw.loc[raw.acquisition_date.eq(dates[2]) & raw.field_id.eq("a"), "temporal_dip"] = True
-    raw.to_parquet(tmp_path / "field_observations.parquet")
-    composites(raw, **project["season"]).to_parquet(tmp_path / "field_timeseries.parquet")
+    write_tables(raw, composites(raw, **project["season"]), project, tmp_path)
+    raw.attrs = {}
     anomaly_detection.main()
     protected = [tmp_path / name for name in ("field_observations.parquet", "field_timeseries.parquet",
                                               "field_alerts.parquet")] + [results / "ranked_alerts.csv"]

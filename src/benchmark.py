@@ -7,7 +7,7 @@ import pandas as pd
 
 from src.anomaly_detection import TEN_DAYS, season_stage
 from src.download_imagery import sha256
-from src.field_aggregation import composites, flag_temporal_dips
+from src.field_aggregation import composites, flag_temporal_dips, load_tables
 from src.field_selection import PROCESSED, RESULTS, read_project
 
 TIME_SPLITS = ("train", "validation", "time_test")
@@ -96,13 +96,14 @@ def main():
     thresholds = project["thresholds"]
     paths = [PROCESSED / name for name in ("fields.parquet", "field_observations.parquet")]
     hashes = {path.name: sha256(path) for path in paths}
-    fields, raw = (pd.read_parquet(path) for path in paths)
+    fields = pd.read_parquet(paths[0])
+    raw, _ = load_tables(project, PROCESSED)
     if (set(fields.field_id) != set(raw.field_id)
             or not fields.crop_class.eq(project["crop"]["cdl_class"]).all()
             or not raw.groupby("acquisition_date").field_id.nunique().eq(len(fields)).all()):
         raise ValueError("Expected a complete field inventory for each acquisition.")
     passed = (raw.valid_fraction.ge(thresholds["minimum_valid_pixel_coverage"])
-              & raw.valid_pixels.ge(thresholds["minimum_valid_pixels"]))
+              & raw.valid_pixels.ge(thresholds["minimum_valid_pixels"]) & ~raw.haze)
     if not passed.equals(raw.quality_pass) or not np.isfinite(raw.loc[passed, "ndvi_median"]).all():
         raise ValueError("Inconsistent observation quality. Rerun src.field_aggregation.")
 
@@ -117,11 +118,11 @@ def main():
     plan["baseline_rules"] = project["anomaly_detection"]
     plan["quality_thresholds"] = {k: thresholds[k] for k in (
         "minimum_valid_pixel_coverage", "minimum_valid_pixels",
-        "temporal_dip_drop", "temporal_dip_window_days")}
+        "temporal_dip_drop", "temporal_dip_window_days", "haze_excess_max", "haze_reference_ceiling")}
     plan["dip_policy"] = "confirmed_by_period_end"
     output = PROCESSED / "benchmark"
     output.mkdir(exist_ok=True)
-    RESULTS.mkdir(exist_ok=True)
+    RESULTS.mkdir(parents=True, exist_ok=True)
     observations.to_parquet(output / "field_observations.parquet", index=False)
     series.to_parquet(output / "field_timeseries.parquet", index=False)
     plan["series_sha256"] = sha256(output / "field_timeseries.parquet")

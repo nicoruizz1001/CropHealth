@@ -5,8 +5,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from src import field_aggregation
 from src.download_imagery import request_hash, sha256
-from src.field_selection import PROCESSED, RESULTS, read_project
+from src.field_selection import PROCESSED, RESULTS, inventory_hash, read_project
 from src.process_ndvi import code_version
 from src.table_io import staged_table, write
 
@@ -16,10 +17,11 @@ TEN_DAYS = pd.Timedelta(days=10)
 
 def alert_key(project, processed):
     """Bind scores to detection logic, settings, inventory and Phase 5 tables."""
-    inputs = ("fields.parquet", "fields.gpkg", "field_timeseries.parquet",
+    inputs = ("fields.parquet", "field_timeseries.parquet",
               "field_observations.parquet")
     return request_hash({
-        "code": code_version([Path(__file__)]),
+        "code": code_version([Path(__file__), Path(field_aggregation.__file__)]),
+        "inventory": inventory_hash(processed / "fields.gpkg"),
         "settings": {name: project[name] for name in
                      ("anomaly_detection", "thresholds", "crop", "season")},
         "files": {name: sha256(processed / name) for name in inputs},
@@ -107,14 +109,38 @@ def detect(series, rules, *, reference_fields=None):
     return data
 
 
+def add_evidence(alerts):
+    """Report the images behind each streak so far, and whether a watch could be followed up.
+
+    Two ten-day periods can rest on images only days apart. A watch is not assessable when the
+    next period is outside the active window or has no scorable measurement.
+    """
+    data = alerts.sort_values(["field_id", "period_start"]).reset_index(drop=True)
+    hits = data[data.persistence > 0]
+    streak = hits.groupby(hits.persistence.eq(1).cumsum())
+    data["evidence_start"] = streak.first_image.cummin()
+    data["evidence_end"] = hits.last_image
+    data["image_span_days"] = (data.evidence_end - data.evidence_start).dt.days
+    data["image_count"] = streak.valid_observations.cumsum()
+    scorable = data.season_stage.eq("active") & data.quality_status.eq("ok")
+    adjacent = data.groupby("field_id").period_start.diff().eq(TEN_DAYS)
+    followed = (scorable & adjacent).shift(-1, fill_value=False)
+    data["persistence_check"] = np.select(
+        [data.alert_status.eq(PERSISTENT), data.alert_status.eq("watch") & followed,
+         data.alert_status.eq("watch")], ["confirmed", "assessed", "not assessable"], default=None)
+    return data
+
+
 def rank_episodes(alerts):
     """Rank complete streaks, including the watch that began each persistent event."""
     hits = alerts.loc[alerts.persistence > 0].sort_values(["field_id", "period_start"])
+    evidence = ("evidence_start", "evidence_end", "image_span_days", "image_count", "persistence_check")
     episodes = hits.groupby(hits.persistence.eq(1).cumsum()).agg(
         field_id=("field_id", "first"), period_start=("period_start", "first"),
         period_end=("period_end", "last"), periods=("persistence", "max"),
         status=("alert_status", "last"), worst_anomaly=("anomaly", "min"),
         cumulative_deficit=("anomaly", "sum"),
+        **{name: (name, "last") for name in evidence if name in hits},
     )
     episodes["cumulative_deficit"] *= -1
     episodes = episodes.assign(persistent=episodes.status.eq(PERSISTENT)).sort_values(
@@ -127,18 +153,18 @@ def rank_episodes(alerts):
 
 def main():
     project = read_project()
+    _, series = field_aggregation.load_tables(project, PROCESSED)
     key = alert_key(project, PROCESSED)
     fields = pd.read_parquet(PROCESSED / "fields.parquet")
-    series = pd.read_parquet(PROCESSED / "field_timeseries.parquet")
     if (not fields.crop_class.eq(project["crop"]["cdl_class"]).all()
             or set(fields.field_id) != set(series.field_id)):
         raise ValueError("Expected the selected corn inventory and matching time series.")
-    alerts = detect(series, project["anomaly_detection"])
+    alerts = add_evidence(detect(series, project["anomaly_detection"]))
     episodes = rank_episodes(alerts).merge(fields[["field_id", "sample_rank"]],
                                             on="field_id", validate="many_to_one")
     # PyArrow persists DataFrame attributes in the Parquet metadata.
     alerts.attrs["alert_key"] = key
-    RESULTS.mkdir(exist_ok=True)
+    RESULTS.mkdir(parents=True, exist_ok=True)
     # Publish the key-bearing Parquet last, only after the CSV replacement succeeds.
     with staged_table(alerts, PROCESSED / "field_alerts.parquet"):
         write(episodes, RESULTS / "ranked_alerts.csv")

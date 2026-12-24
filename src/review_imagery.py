@@ -20,7 +20,7 @@ from src.benchmark import period_end_observations
 from src.benchmark_baseline import load_benchmark
 from src.cloud_masking import CLOUD_OR_SHADOW, NEAR_CLOUD, VALID
 from src.download_imagery import load_manifest, request_hash, sha256
-from src.field_selection import PROCESSED, RESULTS, ROOT, read_project
+from src.field_selection import PROCESSED, RESULTS, ROOT, inventory_hash, read_project
 from src.process_ndvi import SUMMARY, code_version
 from src.score_isolation_forest import DECISION, TESTS, frozen_inputs, frozen_selection
 from src.train_isolation_forest import development_rows, load_features
@@ -42,7 +42,7 @@ def load_cases(project):
         "evaluate_holdouts.py", "validate_benchmark.py", "compare_alerts.py", "validation_sensitivity.py")]
     expected = dict(decision_key=request_hash(decision), feature_key=decision["feature_key"],
                     model_sha256=decision["model_sha256"], fields_sha256=sha256(PROCESSED / "fields.parquet"),
-                    geometry_sha256=sha256(PROCESSED / "fields.gpkg"), evaluation_code_sha256=code_version(scripts))
+                    geometry_sha256=inventory_hash(PROCESSED / "fields.gpkg"), evaluation_code_sha256=code_version(scripts))
     if (any(manifest.get(k) != v for k, v in expected.items())
             or manifest.get("csv_sha256", {}).get(path.name) != sha256(path)):
         raise SystemExit("Stale review cases. Run python -m src.compare_alerts.")

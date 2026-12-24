@@ -106,7 +106,7 @@ def grouped_summary(events, columns):
 RESAMPLES = 2000
 REPORTS = ("evaluation_coverage.csv", "evaluation_holdouts.csv", "evaluation_cells.csv",
            "evaluation_differences.csv", "evaluation_history.csv", "evaluation_history_cells.csv",
-           "evaluation_events.csv", "evaluation_recovery.csv", "evaluation_matched_workload.csv")
+           "evaluation_events.csv", "evaluation_matched_workload.csv")
 
 
 def full_season_prior(detail, baseline, plan):
@@ -117,28 +117,6 @@ def full_season_prior(detail, baseline, plan):
     keys = ["method", "field_id", "onset"]
     status = previous.set_index(keys).alert_status.rename("prior_rule_status_full_season")
     return detail.join(status, on=keys, validate="many_to_one")
-
-
-def recovery_counts(scores, pairs, decision):
-    """Count suppressed forest periods. Paired originals repeat across simulated windows."""
-    variant = decision["variant"]
-    gap = decision["policy"]["minimum_peer_difference"]
-    records = []
-
-    def record(group, scope, **labels):
-        blocked = group[group.direction.eq("recovery") & group.anomaly.le(-gap)
-                        & group.anomaly_score.gt(decision["cutoff"])]
-        records.append(dict(scope=scope, **labels, eligible_periods=len(group),
-                            suppressed_periods=len(blocked), mean_suppressed_anomaly=blocked.anomaly.mean()))
-
-    for split, group in scores[scores.method.eq(variant) & scores.eligible].groupby("split"):
-        record(group, "observed", split=split, version="original")
-    eligible = pairs[pairs.method.eq(variant) & pairs.eligible]
-    for (split, version), group in eligible.groupby(["split", "version"]):
-        record(group, "paired", split=split, version=version)
-        for (magnitude, duration), cell in group.groupby(["magnitude", "duration"]):
-            record(cell, "cell", split=split, version=version, magnitude=magnitude, duration=duration)
-    return pd.DataFrame(records)
 
 
 def bootstrap_rates(rows, events, fields, draws):
@@ -318,9 +296,8 @@ def main():
                       model_sha256=decision["model_sha256"], random_seed=plan["seed"], resamples=RESAMPLES)
     counts, metrics, cells, _, history, history_cells, detail = tables
     detail = full_season_prior(detail, pd.read_parquet(OUTPUT / "field_alerts.parquet"), plan)
-    recovery = recovery_counts(scores, pairs, decision)
     matched = matched_workload(plan, scores, pairs, decision["variant"])
-    publish((*tables[:-1], detail, recovery, matched), provenance, RESULTS)
+    publish((*tables[:-1], detail, matched), provenance, RESULTS)
     print(detail[detail.prior_warning.isna()].groupby("split").prior_rule_status_full_season.value_counts())
     print(matched.to_string(index=False))
     print(counts.to_string(index=False))

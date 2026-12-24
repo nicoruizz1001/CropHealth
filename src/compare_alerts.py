@@ -7,7 +7,7 @@ from src.anomaly_detection import PERSISTENT
 from src.benchmark_injection import METHOD
 from src.download_imagery import request_hash, sha256
 from src.evaluate_holdouts import publish
-from src.field_selection import PROCESSED, RESULTS, read_project
+from src.field_selection import PROCESSED, RESULTS, inventory_hash, read_project
 from src.score_isolation_forest import TESTS
 from src.validate_benchmark import validate
 from src.validation_sensitivity import sensitivity
@@ -77,7 +77,7 @@ def main():
     cases = cases.join(ranks.set_index("field_id"), on="field_id", validate="many_to_one")
     provenance = dict(decision_key=request_hash(decision), feature_key=decision["feature_key"],
                       model_sha256=decision["model_sha256"], fields_sha256=sha256(inventory),
-                      geometry_sha256=sha256(PROCESSED / "fields.gpkg"), sensitivity_split="validation")
+                      geometry_sha256=inventory_hash(PROCESSED / "fields.gpkg"), sensitivity_split="validation")
     publish((workload, overlap, cases, checks, curve), provenance, RESULTS, reports=REPORTS,
             marker="comparison_manifest.json")
     print(workload.to_string(index=False))

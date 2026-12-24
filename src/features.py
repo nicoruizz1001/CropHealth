@@ -15,6 +15,7 @@ from src.field_selection import PROCESSED, RESULTS, read_project
 from src.process_ndvi import code_version
 
 KEYS = ["field_id", "period_start"]
+CODE = [Path(__file__), *(Path(__file__).with_name(name) for name in ("benchmark.py", "field_aggregation.py"))]
 RELATIVE = ["anomaly", "anomaly_change", "trailing_anomaly_std", "within_field_spread"]
 FEATURE_SETS = {"relative": RELATIVE, "augmented": RELATIVE + ["ndvi_median", "season_day"]}
 OPTIONAL = ["anomaly_change", "trailing_anomaly_std"]
@@ -139,7 +140,7 @@ def seasonality_check(rows):
 def feature_key(plan, season):
     injection_key = request_hash({"plan": plan, "code": code_version(CODE_FILES)})
     return request_hash({"injection_key": injection_key, "season": season,
-                         "code": code_version([Path(__file__), Path(__file__).with_name("benchmark.py")])})
+                         "code": code_version(CODE)})
 
 
 def main():

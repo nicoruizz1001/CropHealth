@@ -7,7 +7,8 @@ from shapely.geometry import box
 
 from src.download_imagery import Grid, sha256
 from src.field_aggregation import (
-    check_selection, composites, flag_temporal_dips, interior_indices, pixel_stats, read_ndvi,
+    check_selection, composites, flag_haze, flag_temporal_dips, haze_stats, interior_indices,
+    pixel_stats, read_ndvi,
 )
 
 
@@ -153,3 +154,48 @@ def test_composite_excludes_flagged_dips_but_counts_them():
     result = composites(data, "2025-07-01", "2025-07-05")
     assert result.ndvi_median[0] == pytest.approx(0.85)
     assert (result.valid_observations[0], result.flagged_observations[0]) == (2, 1)
+
+
+HAZE = {"haze_excess_max": 0.025, "haze_reference_ceiling": 0.03}
+
+
+def hazy(medians, p90, passes=None):
+    n = len(medians)
+    return pd.DataFrame({"acquisition_date": pd.Timestamp("2025-07-17"), "haze_median": medians,
+                         "haze_p90": p90, "quality_pass": passes or [True] * n,
+                         "rejection_reason": [None if p else "low_coverage" for p in passes or [True] * n]})
+
+
+def test_haze_index_ignores_bright_soil_but_not_white_cloud():
+    soil = haze_stats(np.array([0.08, 0.09]), np.array([0.13, 0.15]))
+    cloud = haze_stats(np.array([0.13, 0.14]), np.array([0.12, 0.13]))
+    assert soil["haze_p90"] < 0.02 < 0.06 < cloud["haze_p90"]
+    assert np.isnan(haze_stats(np.array([]), np.array([]))["haze_median"])
+
+
+def test_haze_is_relative_to_the_clear_fields_on_the_same_date():
+    result = flag_haze(hazy([0.01] * 5, [0.012, 0.012, 0.012, 0.012, 0.05]), HAZE)
+    assert result.haze.tolist() == [False] * 4 + [True]
+    assert not result.quality_pass.iloc[-1] and result.rejection_reason.iloc[-1] == "haze"
+    assert result.haze_p90.iloc[-1] == 0.05
+
+
+def test_haze_reference_is_capped_when_the_whole_scene_is_hazy():
+    assert flag_haze(hazy([0.05] * 4, [0.06] * 4), HAZE).haze.all()
+
+
+def test_haze_keeps_other_reasons_and_uses_only_passing_fields_as_reference():
+    data = hazy([0.0, 0.02, 0.02, np.nan], [0.06, 0.04, 0.04, np.nan], [False, True, True, False])
+    result = flag_haze(data, HAZE)
+    assert result.haze.tolist() == [True, False, False, False]
+    assert result.rejection_reason.tolist() == ["low_coverage|haze", None, None, "low_coverage"]
+
+
+def test_composite_records_only_contributing_images():
+    data = series(["2025-07-01", "2025-07-03", "2025-07-05", "2025-07-12"], [0.9, 0.5, 0.8, 0.9],
+                  [True, True, True, False])
+    data["temporal_dip"] = [False, False, True, False]
+    result = composites(data, "2025-07-01", "2025-07-12")
+    assert result.first_image[0] == pd.Timestamp("2025-07-01")
+    assert result.last_image[0] == pd.Timestamp("2025-07-03")
+    assert result[["first_image", "last_image"]].iloc[1].isna().all()

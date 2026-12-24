@@ -23,12 +23,12 @@ TESTS = ["time_test", "field_test"]
 
 
 def direction(rows, policy):
-    """Classify the observed peer difference separately from the model's unusualness."""
+    """Classify the peer difference. An improving field that still trails its peers stays negative."""
     gap = policy["minimum_peer_difference"]
     return np.select(
-        [~rows.eligible, rows.anomaly.ge(gap), rows.anomaly_change.ge(policy["recovery_change"]),
-         rows.anomaly.le(-gap), rows.within_field_spread.ge(policy["spread_threshold"])],
-        ["unavailable", "high", "recovery", "negative", "wide spread"], default="near peers")
+        [~rows.eligible, rows.anomaly.ge(gap), rows.anomaly.le(-gap),
+         rows.anomaly_change.ge(policy["recovery_change"]), rows.within_field_spread.ge(policy["spread_threshold"])],
+        ["unavailable", "high", "negative", "recovery", "wide spread"], default="near peers")
 
 
 def apply_status(rows, hits, length):

@@ -1,3 +1,5 @@
+> **Versions.** Sections for Phases 1–8.5 describe the original v1 run, frozen at Git tag `benchmark-v1` with its outputs directly under `results/`. The current code applies the v2 corrections in [Phase 8.6–8.7](#phase-8687-corrections-uncertainty-and-decision) and writes only to `results/v2/`. To replay v1, check out the tag and copy the local snapshot in `data/processed/benchmark_v1/` back into `data/processed/`.
+
 # Phase 2 data and field inventory
 
 ## USDA sources
@@ -676,3 +678,81 @@ The same five questions guided every AI-assisted visual assessment. Does cloud o
 Run `python -m src.review_imagery` after Phase 8.4. It checks the frozen decision and case table, replays the period-end dip policy, verifies the selected raster checksums and checks the composite medians. It joins the [visual notes](imagery_review_notes.csv) by case ID and an evidence key covering the field, dates, geometry, image checksums and roles. The [manifest](../results/imagery_review/manifest.json) records the seed and output checksums.
 
 For a fresh assessment, `python -m src.review_imagery --prepare` writes unlabeled panels and keys under `data/processed/imagery_review/`. Review those panels before joining method labels. Changed evidence or incomplete notes stop publication.
+
+# Phase 8.6–8.7 corrections, uncertainty and decision
+
+**Decision.** Keep the statistical rule as the dashboard default and do not adopt Isolation Forest. At equal review workload it found fewer injected declines than each simple check at the primary 5% budget. These v2 results are exploratory because the 2025 holdouts had already been inspected. Confirmation needs another season (Phase 9).
+
+## Corrections in v2
+
+- **Haze check.** SCL misses thin cloud. `field_aggregation` now computes B02 − 0.5 × B04 on accepted pixels, which stays low over bare soil and canopy but rises under white haze. A field fails with reason `haze` when its 90th percentile is more than 0.025 above the clear quarter of passing fields on that date. The reference is capped at 0.03 for scenes that are hazy everywhere. All statistics are retained.
+- **Choosing the limit.** A seeded, blinded, AI-assisted review of [36 images](../results/v2/haze_review.csv) preceded the choice. The rule caught 12 of 15 images judged hazy and flagged 1 of 10 judged clear. Eleven were ambiguous. It rejected 161 observations that passed in v1, including 14 of the 15 retrospective temporal dips.
+- **Recovery.** A field still at least 0.05 below its peers is now negative even while improving. The former recovery table no longer applies.
+- **Provenance.** Field tables record the code, thresholds, settings and field geometry that built them, and the composites are tied to the exact observations. Later stages refuse a mismatch. Geometry is hashed by content, so rewriting an unchanged GeoPackage no longer invalidates anything.
+- **Alert evidence.** Alerts list the first and last contributing image, the days between them and the image count. A watch is `not assessable` when no scorable active period follows.
+- **Notebook 03.** Its coverage assertion had been failing since temporal dips were excluded. It now runs.
+
+## Effect on Phase 6 alerts
+
+Eight field periods [changed status](../results/v2/alert_changes.csv). There are now seven persistent episodes instead of five.
+
+- Fields 56 and 15 became persistent in June after partly cloudy June 27 images were removed.
+- Field 52 now starts May 31. Its robust Z moved from −1.92 to −2.02, so this is a borderline change.
+- Fields 28, 65 and 71 lost their only July 20–29 image to cloud and are now unavailable.
+- Field 43 dropped from watch to normal in late August. It was visibly browning, but its composite is now the median of one image before the decline (0.74) and one after (0.47). Composites can hide a fast decline when few images remain.
+
+The field 51 alert for July 10–19 in the v1 benchmark is gone, consistent with cloud. Persistence still means two ten-day periods, not twenty days of evidence. Six of the seven episodes rest on images 3–8 days apart. The seven late August watches cannot be followed up inside the active window.
+
+## Block cross-validation
+
+Run `python -m src.block_benchmark` after `src.benchmark`. Fields within 50 m form 31 blocks, held out together in five folds. Peers, models and cutoffs use only the other folds. Forest cutoffs use inner folds. There are 685 eligible field periods and 5,220 injected events. The rule for keeping the forest was written into the code before any result was computed.
+
+At the primary budget of 5% (34 reviews each), with 95% intervals from resampling whole blocks:
+
+| Method | Net-new warnings | Persistent |
+| --- | ---: | ---: |
+| Robust Z only | 71.5% [69.9, 75.7] | 56.8% [53.0, 65.6] |
+| Rule, NDVI cutoff adjusted to the budget | 55.5% [53.8, 59.8] | 46.4% [42.9, 54.5] |
+| Peer gap only | 38.5% [37.0, 40.7] | 36.0% [34.1, 40.5] |
+| Isolation Forest | 32.2% [30.4, 36.0] | 25.1% [22.0, 31.5] |
+| Current rule, 24 reviews | 37.3% [36.0, 39.6] | 33.7% [31.7, 38.6] |
+
+The forest trailed robust Z at every budget. It beat the rule and the gap at 2.5% and the gap at 10%. See the [comparison](../results/v2/block_comparison.csv), [differences](../results/v2/block_differences.csv), [magnitudes and durations](../results/v2/block_cells.csv) and [combined v1 and v2 table](../results/v2/evaluation.csv).
+
+**Why v1 looked better for the forest.** The rule required a 0.15 deficit while two of three injected magnitudes were smaller, and the forest reviewed more original periods. Its cutoff came from three negative rows and a zero budget. Rerunning the v1 protocol on corrected data also selected the other forest variant, so that choice was unstable.
+
+**Robust Z is not yet a replacement.** When peers are nearly identical, a tiny gap gives a large Z. At the 5% budget, 12 of its 34 reviews had gaps smaller than 0.10 NDVI and 5 were smaller than 0.05. A combined gap and Z threshold is worth testing on a new season.
+
+## Limits on what can be concluded
+
+- **One season.** 2025 tuned, tested and corrected this pipeline. The intervals cover field variation, not other years.
+- **Dependent fields.** One block holds 35 of the 79 fields, so there are few independent units and block intervals are approximate. Fields within 700 m had anomalies correlated at about 0.44. The v1 reserved fields mostly bordered development fields.
+- **Synthetic declines.** Uniform drops in composites are cleaner than patchy stress. Unmodified fields may contain real problems, so review counts are not false positive rates.
+- **Cloud gaps.** 233 of 1,738 field periods have no measurement. The haze check misses some thin, scene-wide haze and its limit was chosen on this season.
+- **NDVI saturation.** Dense canopy sits near 0.9, where NDVI responds weakly to further change.
+- **Boundaries and crops.** CSB polygons are estimates and CDL classes contain errors. The 2025 inventory is retrospective.
+- **Region-wide change.** A decline shared by all fields is invisible to peer comparison.
+- **No health labels.** Neither imagery review nor USDA classes confirm stress. Late planting and early maturity explain many alerts equally well.
+
+## Reproduce v2 offline
+
+```powershell
+python -m src.process_ndvi --season
+python -m src.field_aggregation
+python -m src.anomaly_detection
+python -m src.anomaly_report
+python -m src.benchmark
+python -m src.benchmark_baseline
+python -m src.benchmark_injection
+python -m src.features
+python -m src.train_isolation_forest
+python -m src.score_isolation_forest calibrate
+python -m src.score_isolation_forest score
+python -m src.evaluate_holdouts
+python -m src.compare_alerts
+python -m src.block_benchmark
+python -m src.comparison_report
+python -m src.validate_benchmark
+```
+
+The v1 imagery review was not repeated. Its notes are tied to v1 evidence, so `src.review_imagery` needs a new `--prepare` review before it can publish v2 panels.

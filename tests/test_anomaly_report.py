@@ -11,6 +11,8 @@ from shapely.geometry import box
 from src import anomaly_detection as detection
 from src import anomaly_report as report
 from src.anomaly_detection import PERSISTENT
+from src.field_aggregation import write_tables
+from tests.test_provenance import save_inventory
 
 
 def test_review_fields_skips_all_persistent_fields_when_choosing_watch():
@@ -42,11 +44,12 @@ def saved_alerts(tmp_path, monkeypatch):
         monkeypatch.setattr(module, "read_project", lambda: project)
     fields = pd.DataFrame({"field_id": ["a"], "crop_class": [1], "sample_rank": [1]})
     fields.to_parquet(tmp_path / "fields.parquet")
-    (tmp_path / "fields.gpkg").write_bytes(b"geometry")
-    fields.to_parquet(tmp_path / "field_observations.parquet")
-    pd.DataFrame({"field_id": ["a"], "period_start": ["2025-06-01"],
-                  "period_end": ["2025-06-10"], "ndvi_median": [0.8]}).to_parquet(
-        tmp_path / "field_timeseries.parquet")
+    save_inventory(tmp_path / "fields.gpkg")
+    series = pd.DataFrame({"field_id": ["a"], "period_start": ["2025-06-01"],
+                  "period_end": ["2025-06-10"], "ndvi_median": [0.8],
+                           "first_image": pd.to_datetime(["2025-06-02"]), "valid_observations": [1],
+                           "last_image": pd.to_datetime(["2025-06-02"])})
+    write_tables(fields, series, project, tmp_path)
     detection.main()
     return project
 
@@ -122,7 +125,7 @@ def review_windows(tmp_path, monkeypatch):
                               geometry=[box(x, 4656920, x + 20, 4656940) for x in (440010, 440040)],
                               crs=grid.crs).set_index("field_id")
     inventory = tmp_path / "fields.gpkg"
-    inventory.write_bytes(b"inventory")
+    save_inventory(inventory)
     manifest = {"grid": vars(grid), "observations": {}}
     monkeypatch.setattr(report, "load_manifest", lambda: manifest)
     summary, rows = {}, []
@@ -141,11 +144,11 @@ def review_windows(tmp_path, monkeypatch):
         source = {"status": "ok", "grid": vars(grid), "product_ids": ["p"],
                   "files": {"reflectance": files.pop("reflectance")}}
         manifest["observations"][date] = source
-        key = report.processing_key(source, project, report.sha256(inventory))
+        key = report.processing_key(source, project, report.inventory_hash(inventory))
         summary[date] = {"date": date, "product_ids": ["p"], "processing_key": key, "files": files}
         for field_id in fields.index:
             rows.append(dict(field_id=field_id, acquisition_date=date, product_ids=["p"],
-                             quality_pass=True, temporal_dip=False, valid_fraction=1.0, ndvi_median=0.5))
+                             quality_pass=True, haze=False, temporal_dip=False, valid_fraction=1.0, ndvi_median=0.5))
     report.SUMMARY.write_text(json.dumps(summary))
     pd.DataFrame(rows).to_parquet(tmp_path / "field_observations.parquet")
     episodes = pd.DataFrame({"sample_rank": [1, 2], "period_start": pd.Timestamp("2025-06-10"),
@@ -211,3 +214,18 @@ def test_publish_removes_only_obsolete_generated_images(tmp_path, monkeypatch, n
     else:
         assert not current.exists()
     assert all((tmp_path / name).read_bytes() == b"keep" for name in other)
+
+
+def test_hazy_rows_are_not_mistaken_for_stale_statistics(review_windows, tmp_path):
+    # Put both fields in one window so the hazy field is checked on a date that is still shown.
+    review_windows[2]["period_end"] = pd.Timestamp("2025-06-29")
+    path = tmp_path / "field_observations.parquet"
+    rows = pd.read_parquet(path)
+    hazy = rows.field_id.eq("a") & rows.acquisition_date.eq("2025-06-21")
+    rows.loc[hazy, ["haze", "quality_pass"]] = [True, False]
+    rows.to_parquet(path)
+    report.imagery_review(*review_windows)
+    rows.loc[hazy, "haze"] = False
+    rows.to_parquet(path)
+    with pytest.raises(SystemExit, match="Stale field statistics"):
+        report.imagery_review(*review_windows)

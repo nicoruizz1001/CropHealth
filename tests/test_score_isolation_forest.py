@@ -31,7 +31,7 @@ class HighScores:
 
 def test_high_scores_need_negative_direction_and_eligible_measurements():
     data = sample()
-    data.loc[0, "anomaly_change"] = 0.1
+    data.loc[0, ["anomaly", "anomaly_change"]] = [-0.04, 0.1]
     data.loc[1, "anomaly"] = 0.2
     data.loc[2, ["anomaly", "within_field_spread"]] = [-0.01, 0.25]
     data.loc[3, "anomaly"] = np.nan
@@ -93,3 +93,8 @@ def test_scoring_requires_unchanged_frozen_choice_and_model(tmp_path):
     path.write_text(json.dumps(dict(saved, cutoff=0.4)))
     with pytest.raises(SystemExit, match="changed"):
         frozen_selection(path, {"model_sha256": "abc"})
+
+
+def test_continuing_deficit_takes_priority_over_recovery():
+    data = sample(4).assign(anomaly=[-0.2, -0.05, -0.04, 0.2], anomaly_change=0.1)
+    assert prepare(data, POLICY).direction.tolist() == ["negative", "negative", "recovery", "high"]

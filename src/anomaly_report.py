@@ -21,7 +21,7 @@ from rasterio.plot import plotting_extent
 from src.anomaly_detection import PERSISTENT, alert_key, rank_episodes
 from src.download_imagery import Grid, load_manifest, sha256
 from src.field_aggregation import interior_indices, pixel_stats, read_ndvi
-from src.field_selection import PROCESSED, RESULTS, ROOT, read_project
+from src.field_selection import PROCESSED, RESULTS, ROOT, inventory_hash, read_project
 from src.process_ndvi import SUMMARY, code_version, processing_key
 
 INK = "#19374a"
@@ -148,7 +148,7 @@ def review_panel(ax_pair, field, entry, summary):
 
 def verify_review_inputs(manifest, summary, fields, observations, dates, project):
     """Check every acquisition key and verify pixels for the dates that will be shown."""
-    inventory_hash = sha256(PROCESSED / "fields.gpkg")
+    inventory = inventory_hash(PROCESSED / "fields.gpkg")
     code_hash = code_version()
     try:
         grid = Grid(**manifest["grid"])
@@ -171,7 +171,7 @@ def verify_review_inputs(manifest, summary, fields, observations, dates, project
         try:
             record = summary[date]
             if (record["date"] != date or record["product_ids"] != source["product_ids"]
-                    or record["processing_key"] != processing_key(source, project, inventory_hash, code_hash)):
+                    or record["processing_key"] != processing_key(source, project, inventory, code_hash)):
                 raise ValueError("Stale NDVI record")
             if day not in dates:
                 continue
@@ -186,7 +186,7 @@ def verify_review_inputs(manifest, summary, fields, observations, dates, project
                     or not np.isclose(table.at[key, "ndvi_median"], stats["ndvi_median"],
                                       rtol=0, atol=1e-12, equal_nan=True)
                     or table.at[key, "valid_fraction"] != stats["valid_fraction"]
-                    or table.at[key, "quality_pass"] != stats["quality_pass"]):
+                    or table.at[key, "quality_pass"] != (stats["quality_pass"] and not table.at[key, "haze"])):
                 raise SystemExit(f"Stale field statistics for {field_id} on {date}. "
                                  "Run python -m src.field_aggregation then python -m src.anomaly_detection.")
 
@@ -266,7 +266,7 @@ def main():
     active = alerts[alerts.season_stage.eq("active")]
     alerts = alerts.join(fields.sample_rank, on="field_id")
     selected = review_fields(alerts[alerts.season_stage.eq("active")], episodes, project["random_seed"])
-    RESULTS.mkdir(exist_ok=True)
+    RESULTS.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=RESULTS) as tmp:
         output = Path(tmp)
         if selected:

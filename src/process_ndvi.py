@@ -27,7 +27,7 @@ from shapely.geometry import box
 from src import cloud_masking as cm
 from src import vegetation_indices
 from src.download_imagery import Grid, load_manifest, request_hash, sha256
-from src.field_selection import PROCESSED, ROOT, read_project
+from src.field_selection import PROCESSED, ROOT, inventory_hash, read_project
 from src.vegetation_indices import compute_ndvi
 
 OUTPUT_DIR = ROOT / "data/interim/ndvi"
@@ -188,12 +188,12 @@ def downloaded_dates(manifest, season):
                   if season["start"] <= d <= season["end"] and e["status"] == "ok")
 
 
-def processing_key(entry, project, inventory_hash, code_hash=None):
+def processing_key(entry, project, inventory, code_hash=None):
     """Invalidate cached imagery summaries when inputs, parameters or processing code change."""
     return request_hash({
         "code": code_hash or code_version(),
         "source": entry["files"], "grid": entry["grid"], "product_ids": entry["product_ids"],
-        "inventory": inventory_hash, "masking": project["masking"], "ndvi": project["ndvi"],
+        "inventory": inventory, "masking": project["masking"], "ndvi": project["ndvi"],
         "buffers": SENSITIVITY_BUFFERS,
         "coverage": project["thresholds"]["minimum_valid_pixel_coverage"],
     })
@@ -228,7 +228,7 @@ def main(argv=None):
     if not dates or "grid" not in manifest:
         raise SystemExit("No downloaded observations. Run src.download_imagery.")
     interiors = gpd.read_file(PROCESSED / "fields.gpkg", layer="interior")
-    inventory_hash = sha256(PROCESSED / "fields.gpkg")
+    inventory = inventory_hash(PROCESSED / "fields.gpkg")
     code_hash = code_version()
     grid = Grid(**manifest["grid"])
     field_grid = field_pixels(interiors.to_crs(grid.crs), (grid.height, grid.width), grid.transform)
@@ -244,7 +244,7 @@ def main(argv=None):
         try:
             if entry["grid"] != manifest["grid"]:
                 raise ValueError("Observation is not on the common analysis grid.")
-            key = processing_key(entry, project, inventory_hash, code_hash)
+            key = processing_key(entry, project, inventory, code_hash)
             if not args.force and unchanged(summary.get(date, {}), entry, key):
                 print(f"{date}: cached, unchanged")
                 continue

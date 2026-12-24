@@ -2,7 +2,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from src.anomaly_detection import PERSISTENT, detect, rank_episodes
+from src.anomaly_detection import PERSISTENT, add_evidence, detect, rank_episodes
 
 
 RULES = dict(active_start="2025-06-01", active_end="2025-08-31", minimum_peers=3,
@@ -80,3 +80,22 @@ def test_duplicate_field_cannot_inflate_peer_count():
     data = series([0.4])
     with pytest.raises(ValueError, match="unique"):
         detect(pd.concat([data, data]), RULES)
+
+
+def test_alerts_report_image_support_and_unassessable_watches():
+    # Watch then persistent, a gap, a watch before missing data, then a watch in the last period.
+    data = series([0.2, 0.2, 0.75, 0.2, np.nan, 0.75, 0.75, 0.75, 0.2])
+    data["first_image"] = data.period_start + pd.Timedelta(days=8)
+    data["last_image"] = data.period_start + pd.Timedelta(days=9)
+    data["valid_observations"] = 2
+    alerts = add_evidence(detect(data, RULES))
+    target = alerts[alerts.field_id == 0].reset_index(drop=True)
+    assert target.image_count[[0, 1, 3, 8]].tolist() == [2, 4, 2, 2]
+    assert target.image_span_days[[0, 1]].tolist() == [1, 11]
+    assert target.evidence_start[1] == pd.Timestamp("2025-06-09")
+    assert target.image_count[2:3].isna().all()
+    assert target.persistence_check.fillna("").tolist() == [
+        "assessed", "confirmed", "", "not assessable", "", "", "", "", "not assessable"]
+    episodes = rank_episodes(alerts)
+    assert episodes.image_span_days.tolist()[0] == 11
+    assert episodes.persistence_check.tolist() == ["confirmed", "not assessable", "not assessable"]

@@ -91,7 +91,7 @@ def validation_data():
     policy = dict(minimum_peer_difference=0.05, recovery_change=0.05, spread_threshold=0.3)
     fields = pd.DataFrame(dict(field_id=list("abcd"), ndvi_median=[0.5, 0.6, 0.7, 0.8]))
     raw = fields.merge(pd.DataFrame({"acquisition_date": dates}), how="cross")
-    raw = raw.assign(valid_pixels=200, valid_fraction=1.0, ndvi_p10=0.4, ndvi_p90=0.6)
+    raw = raw.assign(valid_pixels=200, valid_fraction=1.0, ndvi_p10=0.4, ndvi_p90=0.6, haze=False)
     pairs = pd.DataFrame([dict(event_id="pair", field_id="a", period_start=date, offset=i,
                                split="validation", magnitude=0.1, version=version)
                           for version in ["original", "injected"] for i, date in enumerate(dates[-2:])])
@@ -140,14 +140,3 @@ def test_configured_inset_must_match_exactly(monkeypatch, column):
     measured.loc[0, column] += 1 if column == "valid_pixels" else 1e-12
     with pytest.raises(ValueError, match="Configured inset"):
         sensitivity.verify_inset(project, raw)
-
-
-def test_recovery_alternative_keeps_strong_deficits_negative_only_in_validation():
-    _, _, _, _, policy, _ = validation_data()
-    data = pd.DataFrame(dict(anomaly=[-0.20, -0.05, -0.04, -0.20], eligible=[True, True, True, False],
-                             anomaly_change=0.07, within_field_spread=0.05))
-    baseline = sensitivity.validation_direction(data, policy)
-    alt = sensitivity.validation_direction(data, dict(policy, recovery_only_above_deficit=True))
-    assert baseline.direction.tolist() == ["recovery", "recovery", "recovery", "unavailable"]
-    assert alt.direction.tolist() == ["negative", "negative", "recovery", "unavailable"]
-    assert "direction" not in data

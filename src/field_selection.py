@@ -1,10 +1,12 @@
 """Build the local 2025 corn field inventory from USDA polygons and crop pixels."""
 
+import hashlib
 from pathlib import Path
 
 import geopandas as gpd
 import matplotlib
 import numpy as np
+import pyogrio
 import rasterio
 import shapely
 import yaml
@@ -22,11 +24,23 @@ RAW = ROOT / "data/raw/usda"
 CSB = RAW / "csb_2018_2025.geojson"
 CDL = RAW / "cdl_2025_10m.tif"
 PROCESSED = ROOT / "data/processed"
-RESULTS = ROOT / "results"
+# Files directly under results/ are the frozen v1 outputs (tag benchmark-v1). Never write there.
+RESULTS = ROOT / "results/v2"
 
 
 def read_project():
     return yaml.safe_load((ROOT / "config/project.yaml").read_text(encoding="utf-8"))["project"]
+
+
+def inventory_hash(path):
+    """Hash field IDs, CRS and geometry. GeoPackage bytes change on every identical rewrite."""
+    digest = hashlib.sha256()
+    for layer in sorted(pyogrio.list_layers(path)[:, 0]):
+        fields = gpd.read_file(path, layer=layer).sort_values("field_id")
+        digest.update(f"{layer}|{fields.crs.to_string()}".encode())
+        for field_id, wkb in zip(fields.field_id, fields.geometry.normalize().to_wkb()):
+            digest.update(str(field_id).encode() + b"|" + wkb)
+    return digest.hexdigest()
 
 
 def polygonal(geometry):

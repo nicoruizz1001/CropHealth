@@ -1,0 +1,4 @@
+split,method,field_periods,scorable,flagged,watches,persistent,flagged_rate
+field_test,phase6_rule,144,139,5,3,2,0.035971
+time_test,phase6_rule,126,126,5,5,0,0.039683
+validation,phase6_rule,126,105,0,0,0,0.000000

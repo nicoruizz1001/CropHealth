@@ -14,14 +14,14 @@ from src.benchmark_injection import METHOD, endpoints
 from src.download_imagery import Grid, load_manifest, sha256
 from src.features import KEYS, add_history, feature_table, period_spread
 from src.field_aggregation import composites, interior_indices, pixel_stats, read_ndvi
-from src.field_selection import PROCESSED
+from src.field_selection import PROCESSED, inventory_hash
 from src.process_ndvi import SUMMARY, code_version, processing_key
 from src.train_isolation_forest import development_rows, load_models
 from src.validate_benchmark import compare_rows
 
 MEASUREMENT_GRID = (("minimum_valid_pixel_coverage", (0.70, 0.90)),
                     ("minimum_corn_fraction", (0.95, 0.98)), ("minimum_peers", (30, 45)))
-POLICY_GRID = (("recovery_only_above_deficit", (True,)), ("recovery_change", (0.03, 0.08)),
+POLICY_GRID = (("recovery_change", (0.03, 0.08)),
                ("spread_quantile", (0.90, 0.99)))
 DECISION_GRID = (("variant", ("augmented",)), ("cutoff", (0.40, 0.45)),
                  ("anomaly_threshold", (-0.13, -0.20)), ("robust_z_threshold", (-1.5, -2.5)),
@@ -49,7 +49,7 @@ def inset_observations(project, raw, distances):
     summary = json.loads(SUMMARY.read_text(encoding="utf-8"))
     grid = Grid(**manifest["grid"])
     indices = {m: interior_indices(fields.set_geometry(fields.buffer(-m)), grid) for m in distances}
-    inventory, code = sha256(path), code_version()
+    inventory, code = inventory_hash(path), code_version()
     rows = {m: [] for m in distances}
     for timestamp in sorted(raw.acquisition_date.unique()):
         date = timestamp.strftime("%Y-%m-%d")
@@ -82,7 +82,7 @@ def rebuild(raw, span, plan, project, policy, template, **change):
         raise ValueError("Only development data through validation are allowed.")
     config = project["thresholds"] | change
     use = raw.valid_fraction.ge(config["minimum_valid_pixel_coverage"]) & raw.valid_pixels.ge(
-        config["minimum_valid_pixels"])
+        config["minimum_valid_pixels"]) & ~raw.haze
     observations = period_end_observations(raw.assign(quality_pass=use), span, config)
     observations = observations[observations.acquisition_date.ge(span["start"])]
     rules = plan["baseline_rules"].copy()
@@ -117,11 +117,7 @@ def check_validation(rows, pairs):
 
 def validation_direction(rows, policy):
     """Recompute labels from the scenario policy without altering frozen inputs."""
-    data = rows.assign(direction=scoring.direction(rows, policy))
-    if policy.get("recovery_only_above_deficit", False):
-        deficit = data.anomaly.le(-policy["minimum_peer_difference"])
-        data.loc[deficit & data.direction.eq("recovery"), "direction"] = "negative"
-    return data
+    return rows.assign(direction=scoring.direction(rows, policy))
 
 
 def paired_endpoints(targets, length):
@@ -241,6 +237,8 @@ def sensitivity(project, plan, *, include_curve=False):
             results.extend(summarize(setting, value, scores, reference))
     verify_inset(project, raw)
     for distance, data in inset_observations(project, raw, (5, 20)).items():
+        # Haze is a property of the date and place, so keep the flag from the configured inset.
+        data = data.merge(raw[["field_id", "acquisition_date", "haze"]], validate="one_to_one")
         results.extend(summarize("field_inset_m", distance, replay(data), reference))
 
     for setting, values in DECISION_GRID:
