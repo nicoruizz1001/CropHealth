@@ -650,3 +650,29 @@ The sweep uses the same 108 eligible original periods, 459 paired events and 135
 Several thresholds can have the same review count but different detection rates. For example, at one review the rule warned on 320 events at −0.08 and 365 at −0.06. The grid illustrates this uncertainty and does not choose a replacement cutoff.
 
 These are sensitivity checks on one season. The added forest detections came with more original reviews in both holdouts. Keep the frozen comparison and the statistical dashboard default unchanged.
+
+## Phase 8.5 imagery review
+
+The [case review](../results/imagery_review/review.csv) covers 14 original field periods on 10 fields. With project seed 42, the script sorts by field ID and period start, then samples up to two eligible periods without replacement from each holdout and agreement category. It shuffles the selected periods and hides method labels, scores and field numbers on the panels. The sample includes every rule-only case. No later-date case met that definition.
+
+| Holdout | Both flagged | Rule only | Forest only | Neither flagged |
+|---|---|---|---|---|
+| Later dates | [R10](../results/imagery_review/R10.png), [R11](../results/imagery_review/R11.png) | None available | [R01](../results/imagery_review/R01.png), [R13](../results/imagery_review/R13.png) | [R02](../results/imagery_review/R02.png), [R03](../results/imagery_review/R03.png) |
+| Reserved fields | [R07](../results/imagery_review/R07.png), [R12](../results/imagery_review/R12.png) | [R04](../results/imagery_review/R04.png), [R14](../results/imagery_review/R14.png) | [R05](../results/imagery_review/R05.png), [R09](../results/imagery_review/R09.png) | [R06](../results/imagery_review/R06.png), [R08](../results/imagery_review/R08.png) |
+
+Each row of a panel shows the original Sentinel-2 RGB reflectance with a fixed display stretch, masked NDVI and the quality mask. Black traces the estimated USDA field boundary and dashed cyan traces the 10 m inset used for measurement. The [acquisition log](../results/imagery_review/acquisitions.csv) counts cloud or shadow pixels and buffer pixels inside that inset. Of 59 in-period views, 35 contributed to the composites and 24 failed quality checks. Each panel also shows the closest usable observation before and after the period. These 28 context views are retrospective. Only the rows marked **Used** determine the displayed period's composite.
+
+### What the images show
+
+- **Cloud can mimic an alert.** Both methods flagged field 51 in R07. On July 17, bright cloud crosses the field and neighboring land even though the mask accepted the entire interior. Median NDVI fell from 0.901 on July 14 to 0.500 on July 17. Those two images gave a composite of 0.701. The next usable view on July 27 measured 0.929. Residual cloud is a plausible explanation. The later image was unavailable at the July 19 cutoff.
+- **Green-up helps explain disagreement.** In R04 and R14, fields 41 and 6 were greening in late June while remaining 0.180 and 0.198 below peers. The rule still flagged both. The forest classified both as recoveries. Field 6 also looked largely bare on two clear early June dates in R09. The sequence is consistent with different emergence timing, but planting dates are unknown.
+- **Late August browning varies in extent.** In R10 and R11, both methods flagged broad changes that were visible on August 25 and 26 with fully valid interiors. Adjacent blocks stayed greener. In forest-only R13, browning extended beyond the stepped northwest boundary. Crop maturation and management remain possible explanations. The images cannot identify a harvest date or diagnose stress.
+- **Unflagged periods can have limited evidence.** R03 and R08 each relied on one acquisition. In R08, a dark patch crosses the field in RGB despite full mask validity. The narrow southern extension of field 41 also makes edge mixing plausible in R04, R08 and R12.
+
+The same five questions guided every AI-assisted visual assessment. Does cloud or shadow reach the field? Could boundary pixels mix different surfaces? Does the outline follow visible land cover? Is the sequence consistent with planting or harvest timing? Does the pattern continue into nearby fields? Local clustering refers to visible patterns in the surrounding 250 m margin. The observations are qualitative, and the stratified sample overrepresents rare disagreements. Neither agreement nor an unflagged period establishes crop health. The review leaves all predictions and thresholds unchanged.
+
+### Reproducing the review
+
+Run `python -m src.review_imagery` after Phase 8.4. It checks the frozen decision and case table, replays the period-end dip policy, verifies the selected raster checksums and checks the composite medians. It joins the [visual notes](imagery_review_notes.csv) by case ID and an evidence key covering the field, dates, geometry, image checksums and roles. The [manifest](../results/imagery_review/manifest.json) records the seed and output checksums.
+
+For a fresh assessment, `python -m src.review_imagery --prepare` writes unlabeled panels and keys under `data/processed/imagery_review/`. Review those panels before joining method labels. Changed evidence or incomplete notes stop publication.
