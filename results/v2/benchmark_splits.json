@@ -149,7 +149,7 @@
     "active_end": "2025-08-31",
     "minimum_peers": 15,
     "mad_floor": 0.001,
-    "anomaly_threshold": -0.15,
+    "anomaly_threshold": -0.1,
     "robust_z_threshold": -2.0,
     "persistent_periods": 2
   },

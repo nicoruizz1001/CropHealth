@@ -24,7 +24,7 @@ MEASUREMENT_GRID = (("minimum_valid_pixel_coverage", (0.70, 0.90)),
 POLICY_GRID = (("recovery_change", (0.03, 0.08)),
                ("spread_quantile", (0.90, 0.99)))
 DECISION_GRID = (("variant", ("augmented",)), ("cutoff", (0.40, 0.45)),
-                 ("anomaly_threshold", (-0.13, -0.20)), ("robust_z_threshold", (-1.5, -2.5)),
+                 ("anomaly_threshold", (-0.08, -0.15)), ("robust_z_threshold", (-1.5, -2.5)),
                  ("persistent_periods", (1, 3)))
 
 
@@ -175,7 +175,7 @@ def operating_curve(rows, pairs, models, decision):
     targets = scoring.score_both(pairs, models, decision)
     points = []
     for method, setting, grid, default in (
-        (METHOD, "anomaly_threshold", [i / 100 for i in range(-30, 1, 2)] + [-0.13],
+        (METHOD, "anomaly_threshold", [i / 100 for i in range(-30, 1, 2)] + [-0.15],
          rules["anomaly_threshold"]),
         (variant, "cutoff", [i / 1000 for i in range(300, 701, 25)] + [0.405, 0.410, 0.414],
          decision["cutoff"]),
@@ -261,9 +261,9 @@ def sensitivity(project, plan, *, include_curve=False):
             scores = validation_scores(original, targets, models, dict(frozen, policy=alternative))
             variant = frozen["variant"]
             results.extend(summarize(setting, value, {variant: scores[variant]}, reference))
-    relaxed = dict(frozen["baseline_rules"], anomaly_threshold=-0.13, robust_z_threshold=-1.5)
+    relaxed = dict(frozen["baseline_rules"], anomaly_threshold=-0.08, robust_z_threshold=-1.5)
     scores = validation_scores(original, targets, models, dict(frozen, baseline_rules=relaxed))
-    results.extend(summarize("anomaly_and_robust_z", "-0.13 / -1.5", {METHOD: scores[METHOD]}, reference))
+    results.extend(summarize("anomaly_and_robust_z", "-0.08 / -1.5", {METHOD: scores[METHOD]}, reference))
     if include_curve:
         return pd.DataFrame(results), frozen, operating_curve(original, targets, models, frozen)
     return pd.DataFrame(results), frozen

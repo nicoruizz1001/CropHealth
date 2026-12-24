@@ -1,5 +1,5 @@
 split,rows,scored,min_peers,max_peers,watches,persistent
-train,315,315,62,62,11,5
+train,315,315,62,62,16,8
 validation,126,105,41,62,0,0
 time_test,126,126,62,62,5,0
 field_test,144,139,42,63,3,2

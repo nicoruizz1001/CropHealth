@@ -10,11 +10,11 @@
     "active_end": "2025-08-31",
     "minimum_peers": 15,
     "mad_floor": 0.001,
-    "anomaly_threshold": -0.15,
+    "anomaly_threshold": -0.1,
     "robust_z_threshold": -2.0,
     "persistent_periods": 2
   },
-  "feature_key": "224683007d63d2ba2b4c2a8cad3154947b9fd9f6900758b5591573d79f527810",
+  "feature_key": "bf8ae02fc0133c0681220c48b194439efc3b11575af3dc1ad4b5ab9ba58cf4b1",
   "model_sha256": "78ca2bc401e55b800e7dd5c5d514beb4f8be4bc056c60055b512205416aa80fe",
   "scoring_code_sha256": "21a1b9d93b76e100c21e9632341eb011469c887def0277be425ac0f1f9ba6f88",
   "variant": "augmented",
@@ -23,5 +23,5 @@
   "validation_budget": 0,
   "validation_rows": 105,
   "negative_candidates": 4,
-  "decision_key": "99d2979d8292320daedacf99c191cf818bebec094ede2ac77133f4676d50bfae"
+  "decision_key": "d6cfd745c7944ff5a5c231ea145f1eb4c5a9f564e5426135925395152196393f"
 }

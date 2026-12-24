@@ -694,14 +694,34 @@ For a fresh assessment, `python -m src.review_imagery --prepare` writes unlabele
 
 ## Effect on Phase 6 alerts
 
-Eight field periods [changed status](../results/v2/alert_changes.csv). There are now seven persistent episodes instead of five.
+Seventeen field periods [changed status](../results/v2/alert_changes.csv): eight from the corrections and nine from the looser threshold below. There are now nine persistent episodes instead of five.
+
+From the corrections:
 
 - Fields 56 and 15 became persistent in June after partly cloudy June 27 images were removed.
 - Field 52 now starts May 31. Its robust Z moved from −1.92 to −2.02, so this is a borderline change.
 - Fields 28, 65 and 71 lost their only July 20–29 image to cloud and are now unavailable.
 - Field 43 dropped from watch to normal in late August. It was visibly browning, but its composite is now the median of one image before the decline (0.74) and one after (0.47). Composites can hide a fast decline when few images remain.
 
-The field 51 alert for July 10–19 in the v1 benchmark is gone, consistent with cloud. Persistence still means two ten-day periods, not twenty days of evidence. Six of the seven episodes rest on images 3–8 days apart. The seven late August watches cannot be followed up inside the active window.
+From the threshold:
+
+- Fields 3 and 63 became persistent in June, and field 4 stayed persistent for a third period.
+- Fields 14, 17, 19, 29, 32 and 62 went on watch for June 10–19 only. Each rests on one image.
+
+The field 51 alert for July 10–19 in the v1 benchmark is gone, consistent with cloud. Persistence still means two ten-day periods, not twenty days of evidence. Seven of the nine persistent episodes rest on images 3–8 days apart. The six late August watches cannot be followed up inside the active window.
+
+## Alert threshold
+
+The NDVI gap limit moved from −0.15 to −0.10. The robust Z limit stays at −2. Results for the rule on the block benchmark:
+
+| Gap limit | Reviews | Net-new warnings | Persistent | Drops of 0.10 caught | Real alert periods |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| −0.15 (before) | 24 | 37.3% | 33.7% | 19% | 26 |
+| **−0.10 (now)** | 34 | 51.1% | 43.5% | 55% | 35 |
+| −0.075 | 41 | 64.8% | 59.5% | 86% | 42 |
+| −0.05 | 54 | 74.4% | 66.4% | 87% | 57 |
+
+The gain in net-new warnings over −0.15 is 12 to 18 points (95% block interval). Looser limits catch more injected declines but add alerts for smaller gaps that may be ordinary variation, and no stress labels exist to tell them apart. The limit was chosen on 2025 data, so it is provisional until another season tests it.
 
 ## Block cross-validation
 
@@ -715,13 +735,13 @@ At the primary budget of 5% (34 reviews each), with 95% intervals from resamplin
 | Rule, NDVI cutoff adjusted to the budget | 55.5% [53.8, 59.8] | 46.4% [42.9, 54.5] |
 | Peer gap only | 38.5% [37.0, 40.7] | 36.0% [34.1, 40.5] |
 | Isolation Forest | 32.2% [30.4, 36.0] | 25.1% [22.0, 31.5] |
-| Current rule, 24 reviews | 37.3% [36.0, 39.6] | 33.7% [31.7, 38.6] |
+| Current rule, 34 reviews | 51.1% [49.0, 56.4] | 43.5% [40.1, 51.5] |
 
 The forest trailed robust Z at every budget. It beat the rule and the gap at 2.5% and the gap at 10%. See the [comparison](../results/v2/block_comparison.csv), [differences](../results/v2/block_differences.csv), [magnitudes and durations](../results/v2/block_cells.csv) and [combined v1 and v2 table](../results/v2/evaluation.csv).
 
-**Why v1 looked better for the forest.** The rule required a 0.15 deficit while two of three injected magnitudes were smaller, and the forest reviewed more original periods. Its cutoff came from three negative rows and a zero budget. Rerunning the v1 protocol on corrected data also selected the other forest variant, so that choice was unstable.
+**Why v1 looked better for the forest.** The v1 rule required a 0.15 deficit while two of three injected magnitudes were smaller, and the forest reviewed more original periods. Its cutoff came from three negative rows and a zero budget. Rerunning the v1 protocol on corrected data also selected the other forest variant, so that choice was unstable.
 
-**Robust Z is not yet a replacement.** When peers are nearly identical, a tiny gap gives a large Z. At the 5% budget, 12 of its 34 reviews had gaps smaller than 0.10 NDVI and 5 were smaller than 0.05. A combined gap and Z threshold is worth testing on a new season.
+**Robust Z is not yet a replacement.** When peers are nearly identical, a tiny gap gives a large Z. At the 5% budget, 12 of its 34 reviews had gaps smaller than 0.10 NDVI and 5 were smaller than 0.05. The current rule already combines a gap with a Z limit.
 
 ## Limits on what can be concluded
 

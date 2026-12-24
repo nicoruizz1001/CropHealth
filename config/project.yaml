@@ -61,7 +61,8 @@ project:
     active_end: "2025-08-31"
     minimum_peers: 15
     mad_floor: 0.001
-    anomaly_threshold: -0.15
+    # Provisional, chosen on 2025 data. -0.15 missed most injected declines of 0.10 (Phase 8.7).
+    anomaly_threshold: -0.10
     robust_z_threshold: -2.0
     persistent_periods: 2
   benchmark:

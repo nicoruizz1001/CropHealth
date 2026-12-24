@@ -1,5 +1,5 @@
 {
-  "feature_key": "224683007d63d2ba2b4c2a8cad3154947b9fd9f6900758b5591573d79f527810",
+  "feature_key": "bf8ae02fc0133c0681220c48b194439efc3b11575af3dc1ad4b5ab9ba58cf4b1",
   "feature_sets": {
     "relative": [
       "anomaly",
@@ -27,5 +27,5 @@
     "peer_count"
   ],
   "history_periods": 3,
-  "features_sha256": "a49a46f5150edff33263e805ac03f62ea6ceb5ef38deb3bafb4f54c1417b1bee"
+  "features_sha256": "0ae2c5ec73b71316b9cbafb67a454a4d24728b2f1effff5e7a8026de169daf1f"
 }
