@@ -1,0 +1,9 @@
+method,samples,mae,rmse,scope
+xgboost,1426,0.046734,0.083928,whole season
+last_valid,1426,0.086700,0.152397,whole season
+seasonal_median,1426,0.067226,0.113524,whole season
+last_plus_usual_change,1426,0.072617,0.110439,whole season
+xgboost,685,0.055987,0.098291,June-August
+last_valid,685,0.098493,0.159424,June-August
+seasonal_median,685,0.071656,0.115118,June-August
+last_plus_usual_change,685,0.083807,0.121935,June-August

@@ -1,0 +1,12 @@
+{
+  "parameters": {
+    "target": "change",
+    "max_depth": 4,
+    "min_child_weight": 20,
+    "objective": "reg:squarederror"
+  },
+  "training_samples": 4573,
+  "test_samples": 1426,
+  "budget": 0.05,
+  "adds_value": true
+}

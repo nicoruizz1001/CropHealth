@@ -1,0 +1,5 @@
+season,fields,matched_to_2025,field_periods,scored,alert_periods,alert_fields,persistent_fields,alert_rate
+2022,88,14,792,743,14,6,4,0.018843
+2023,80,49,720,719,37,11,9,0.051460
+2024,72,17,648,636,23,16,3,0.036164
+2025,79,79,711,685,35,24,9,0.051095

@@ -21,14 +21,14 @@ from rasterio.plot import plotting_extent
 from src.anomaly_detection import PERSISTENT, alert_key, rank_episodes
 from src.download_imagery import Grid, load_manifest, sha256
 from src.field_aggregation import interior_indices, pixel_stats, read_ndvi
-from src.field_selection import PROCESSED, RESULTS, ROOT, inventory_hash, read_project
+from src.field_selection import PROCESSED, RESULTS, ROOT, SEASON, inventory_hash, read_project
 from src.process_ndvi import SUMMARY, code_version, processing_key
 
 INK = "#19374a"
 RED = "#a3223a"
 AMBER = "#e38b23"
 MISSING = "#b7bcc4"
-CREDIT = "Ames, Iowa   /   Modified Copernicus Sentinel data (2025) and USDA NASS"
+CREDIT = f"Ames, Iowa   /   Modified Copernicus Sentinel data ({SEASON}) and USDA NASS"
 
 
 def load_alerts(project):
@@ -75,7 +75,7 @@ def anomaly_map(active, fields, output):
         ax.set_title(f"{start:%b %d} – {end:%b %d}    /    {period.robust_z.count()} scored",
                      fontsize=11, color=INK)
         ax.margins(0.07)
-    fig.suptitle("Corn fields relative to their peers   /   2025", fontsize=17, color=INK)
+    fig.suptitle(f"Corn fields relative to their peers   /   {SEASON}", fontsize=17, color=INK)
     bar = fig.colorbar(matplotlib.cm.ScalarMappable(norm, cmap), ax=axes, orientation="horizontal",
                        shrink=0.7, aspect=45, extend="both", pad=0.02)
     bar.set_label("Field NDVI minus peer median     •     Gray = unavailable     •     Numbers = persistent field sample ranks"

@@ -3,6 +3,7 @@
     python run_pipeline.py                 offline stages, skipping those already up to date
     python run_pipeline.py --download      also fetch USDA data, the catalog and imagery
     python run_pipeline.py --pilot         five fields and four dates only
+    python run_pipeline.py --season 2024   another season, kept under data/seasons/
     python run_pipeline.py --list          show the stages
     python run_pipeline.py detect report   run chosen stages
 
@@ -14,10 +15,11 @@ import ast
 import hashlib
 import json
 import logging
+import os
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 
@@ -26,6 +28,12 @@ LOGS = Path("data/interim/logs")
 STATE = Path("data/interim/pipeline_state.json")
 P, B, R = "data/processed/", "data/processed/benchmark/", "results/v2/"
 log = logging.getLogger("cropwatch")
+
+
+def data_root():
+    """The 2025 data live in the project folder. Other seasons have their own."""
+    season = os.environ.get("CROPWATCH_SEASON", "2025")
+    return ROOT if season == "2025" else ROOT / "data/seasons" / season
 
 
 @dataclass(frozen=True)
@@ -101,6 +109,15 @@ def pilot_stages(project):
     ]
 
 
+def season_stages():
+    """Alerts and the block benchmark for a season other than 2025."""
+    from src.field_selection import CDL, CSB, SEASON, SUBSTITUTE_CDL
+    needed = (CSB, CDL) if CDL.exists() or SEASON not in SUBSTITUTE_CDL else (CSB,)
+    raw = tuple(f"data/raw/usda/{path.name}" for path in needed)
+    keep = ("usda", "catalog", "imagery", "fields", "ndvi", "aggregate", "detect", "report", "benchmark", "blocks")
+    return [replace(s, outputs=raw) if s.name == "usda" else s for s in STAGES if s.name in keep]
+
+
 def check_settings(project):
     """Stop on settings that would run but give meaningless results."""
     def day(value):
@@ -143,7 +160,7 @@ def module_files(module, found=None):
 
 def digest(name):
     """Hash one output, or return None when it or a raster it lists is missing."""
-    path = ROOT / name
+    path = data_root() / name
     if not path.is_file():
         return None
     if path.suffix == ".gpkg":
@@ -153,7 +170,7 @@ def digest(name):
     if path.name in ("manifest.json", "ndvi_summary.json"):
         records = json.loads(data)
         for record in records.get("observations", records).values():
-            if any(not (ROOT / f["path"]).is_file() for f in record.get("files", {}).values()):
+            if any(not (data_root() / f["path"]).is_file() for f in record.get("files", {}).values()):
                 return None
     return hashlib.sha256(data).hexdigest()
 
@@ -169,13 +186,13 @@ def fingerprint(stage, stages, project):
 
 def read_state():
     try:
-        return json.loads((ROOT / STATE).read_text(encoding="utf-8"))
+        return json.loads((data_root() / STATE).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
 
 
 def save_state(state):
-    path = ROOT / STATE
+    path = data_root() / STATE
     temporary = path.with_suffix(".part")
     temporary.write_text(json.dumps(state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     temporary.replace(path)
@@ -187,7 +204,7 @@ def up_to_date(record, key, outputs):
 
 def execute(stage, verbose):
     """Run one stage in its own process and keep its full output in a log file."""
-    path = ROOT / LOGS / f"{stage.name}.log"
+    path = data_root() / LOGS / f"{stage.name}.log"
     lines = []
     with path.open("w", encoding="utf-8") as handle:
         process = subprocess.Popen([sys.executable, "-u", "-X", "utf8", "-m", stage.module, *stage.args], cwd=ROOT,
@@ -202,7 +219,7 @@ def execute(stage, verbose):
         if not verbose:
             for line in lines[-12:]:
                 log.error("  %s", line)
-        raise SystemExit(f"Stage '{stage.name}' failed with exit code {code}. Full output: {LOGS / path.name}")
+        raise SystemExit(f"Stage '{stage.name}' failed with exit code {code}. Full output: {path.relative_to(ROOT)}")
 
 
 def run(selected, stages, project, *, prefix="", force=False, dry_run=False, verbose=False):
@@ -265,6 +282,7 @@ def main(argv=None):
     parser.add_argument("stages", nargs="*", help="Stages to run (default: all offline stages)")
     parser.add_argument("--from", dest="start", metavar="STAGE", help="Start at this stage")
     parser.add_argument("--pilot", action="store_true", help="Run the small pilot through field tables")
+    parser.add_argument("--season", type=int, default=2025, choices=range(2022, 2026), help="Season to run (default: 2025)")
     parser.add_argument("--download", action="store_true", help="Allow stages that use the network")
     parser.add_argument("--force", action="store_true", help="Run stages even when up to date")
     parser.add_argument("--dry-run", action="store_true", help="Show what would run")
@@ -272,19 +290,23 @@ def main(argv=None):
     parser.add_argument("--verbose", action="store_true", help="Show each stage's output")
     args = parser.parse_args(argv)
 
+    if args.pilot and args.season != 2025:
+        parser.error("--pilot is only for 2025")
+    os.environ["CROPWATCH_SEASON"] = str(args.season)
     from src.field_selection import read_project
     project = read_project()
     check_settings(project)
-    stages = {stage.name: stage for stage in (pilot_stages(project) if args.pilot else STAGES)}
+    chosen = pilot_stages(project) if args.pilot else STAGES if args.season == 2025 else season_stages()
+    stages = {stage.name: stage for stage in chosen}
     if args.list:
         for stage in stages.values():
             print(f"{stage.name:<10} {stage.group:<10} {stage.about}")
         return
     selected = choose(stages, args.stages, args.start, args.download)
-    (ROOT / LOGS).mkdir(parents=True, exist_ok=True)
+    (data_root() / LOGS).mkdir(parents=True, exist_ok=True)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S", force=True,
                         handlers=[logging.StreamHandler(sys.stdout),
-                                  logging.FileHandler(ROOT / LOGS / "pipeline.log", encoding="utf-8")])
+                                  logging.FileHandler(data_root() / LOGS / "pipeline.log", encoding="utf-8")])
     if not args.dry_run and any(stage.name in ("catalog", "imagery") for stage in selected):
         from src.auth import SentinelHubAuth
         try:

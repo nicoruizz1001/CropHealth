@@ -1,6 +1,7 @@
-"""Build the local 2025 corn field inventory from USDA polygons and crop pixels."""
+"""Build the local corn field inventory for one season from USDA polygons and crop pixels."""
 
 import hashlib
+import os
 from pathlib import Path
 
 import geopandas as gpd
@@ -18,18 +19,43 @@ from matplotlib import pyplot as plt
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 
-ROOT = Path(__file__).resolve().parents[1]
+PROJECT = Path(__file__).resolve().parents[1]
+MAIN_SEASON = 2025
+SEASON = int(os.environ.get("CROPWATCH_SEASON", MAIN_SEASON))
+# Other seasons keep the same layout under their own folder and never touch the 2025 results.
+ROOT = PROJECT if SEASON == MAIN_SEASON else PROJECT / f"data/seasons/{SEASON}"
 CDL_NO_DATA_CODES = (0, 81)
 RAW = ROOT / "data/raw/usda"
-CSB = RAW / "csb_2018_2025.geojson"
-CDL = RAW / "cdl_2025_10m.tif"
+CDL_RESOLUTION = 10 if SEASON >= 2024 else 30  # USDA mapped crops at 30 m before 2024
+CROP_YEARS = range(SEASON - 7, SEASON + 1)  # each boundary release covers eight seasons
+CSB = RAW / f"csb_{CROP_YEARS[0]}_{SEASON}.geojson"
+CDL = RAW / f"cdl_{SEASON}_{CDL_RESOLUTION}m.tif"
+# USDA's service returned a faulty 2024 map, so that season uses the years on either side.
+SUBSTITUTE_CDL = {2024: (PROJECT / "data/seasons/2023/data/raw/usda/cdl_2023_30m.tif",
+                         PROJECT / "data/raw/usda/cdl_2025_10m.tif")}
 PROCESSED = ROOT / "data/processed"
 # Files directly under results/ are the frozen v1 outputs (tag benchmark-v1). Never write there.
 RESULTS = ROOT / "results/v2"
 
 
 def read_project():
-    return yaml.safe_load((ROOT / "config/project.yaml").read_text(encoding="utf-8"))["project"]
+    project = yaml.safe_load((PROJECT / "config/project.yaml").read_text(encoding="utf-8"))["project"]
+    return project if SEASON == MAIN_SEASON else shift_season(project, SEASON)
+
+
+def shift_season(project, year):
+    """Move every configured date to another year and change nothing else."""
+    def move(value):
+        return f"{year}{str(value)[4:]}"
+
+    project = {**project, "season": {k: move(v) for k, v in project["season"].items()},
+               "analysis_dates": [move(v) for v in project["analysis_dates"]]}
+    project["imagery"] = {**project["imagery"], "pilot_date": move(project["imagery"]["pilot_date"])}
+    rules = project["anomaly_detection"]
+    project["anomaly_detection"] = {**rules, **{k: move(rules[k]) for k in ("active_start", "active_end")}}
+    aoi = PROJECT / project["study_area"]["aoi_file"]
+    project["study_area"] = {**project["study_area"], "aoi_file": str(aoi)}
+    return project
 
 
 def inventory_hash(path):
@@ -84,7 +110,18 @@ def overlap_pairs(geometries):
     ]
 
 
-def select_fields(csb, aoi, raster, project):
+def steady_crop(geometries, minimum):
+    """Find fields that were almost entirely corn or soybeans in both neighboring years."""
+    steady = np.ones(len(geometries), dtype=bool)
+    for path in SUBSTITUTE_CDL[SEASON]:
+        with rasterio.open(path) as raster:
+            shapes = geometries.to_crs(raster.crs)
+            counts = np.array([[pixel_counts(raster, g, crop)[:2] for g in shapes] for crop in (1, 5)])
+        steady &= counts[:, :, 0].max(axis=0) >= minimum * np.maximum(counts[0, :, 1], 1)
+    return steady
+
+
+def select_fields(csb, aoi, raster, project, substitute=False):
     study = project["study_area"]
     thresholds = project["thresholds"]
     crop_class = project["crop"]["cdl_class"]
@@ -112,10 +149,17 @@ def select_fields(csb, aoi, raster, project):
         pixels, dtype=int
     ).reshape(-1, 3).T
     fields["corn_fraction"] = fields.corn_pixels / fields.valid_cdl_pixels.replace(0, np.nan)
+    is_corn = fields.corn_fraction >= thresholds["minimum_corn_fraction"]
+    if substitute:
+        # This raster shows another year, so its corn pixels say nothing about this season.
+        is_corn = (fields[f"cdl{SEASON}"].eq(crop_class)
+                   & steady_crop(interiors, thresholds["minimum_corn_fraction"]))
+        fields["corn_pixels"], fields["corn_fraction"] = 0, np.nan
     fields["cdl_coverage"] = fields.valid_cdl_pixels / fields.interior_pixels.replace(0, np.nan)
     fields = fields[
-        (fields.interior_pixels >= thresholds["minimum_interior_pixels"])
-        & (fields.corn_fraction >= thresholds["minimum_corn_fraction"])
+        # The minimum is set in 10 m pixels, so compare areas when the crop map is coarser.
+        (fields.interior_pixels * raster.res[0] * raster.res[1] >= thresholds["minimum_interior_pixels"] * 100)
+        & is_corn
         & (fields.cdl_coverage >= thresholds["minimum_cdl_coverage"])
     ].copy()
     counts["quality_candidates"] = len(fields)
@@ -148,7 +192,7 @@ def select_fields(csb, aoi, raster, project):
     fields = fields.iloc[order].copy()
     centroids = centroids.loc[fields.index].to_crs(4326)
     fields = fields.rename(columns={"csbid": "source_id"})
-    fields["field_id"] = "CSB1825-" + fields["source_id"].astype(str)
+    fields["field_id"] = f"CSB{CROP_YEARS[0] % 100}{SEASON % 100}-" + fields["source_id"].astype(str)
     fields["crop_class"] = crop_class
     fields["centroid_lon"] = centroids.x
     fields["centroid_lat"] = centroids.y
@@ -157,7 +201,7 @@ def select_fields(csb, aoi, raster, project):
     columns = [
         "field_id", "source_id", "area_ha", "crop_class", "corn_fraction", "cdl_coverage",
         "corn_pixels", "valid_cdl_pixels", "interior_pixels", "centroid_lon", "centroid_lat",
-        "sample_rank", "is_pilot", *(f"cdl{year}" for year in range(2018, 2026)), "geometry",
+        "sample_rank", "is_pilot", *(f"cdl{year}" for year in CROP_YEARS), "geometry",
     ]
     fields = fields[columns].reset_index(drop=True)
     analysis = fields.set_geometry(interiors.loc[centroids.index].reset_index(drop=True))
@@ -197,7 +241,7 @@ def plot_fields(raster, fields, interiors, aoi, crop_class):
 
     fig, ax = plt.subplots(figsize=(9, 8), layout="constrained")
     panel(ax, fields, interiors, aoi.geometry.union_all(), show_aoi=True)
-    ax.set_title(f"Ames, Iowa | 2025 CDL and {len(fields)} selected corn fields")
+    ax.set_title(f"Ames, Iowa | {SEASON} CDL and {len(fields)} selected corn fields")
     legend = [Patch(facecolor=color, label=label) for color, label in zip(
         colors, ["Other CDL class", "Soybeans (5)", f"Corn ({crop_class})", "No data"]
     )]
@@ -220,7 +264,7 @@ def plot_fields(raster, fields, interiors, aoi, crop_class):
         Patch(facecolor="none", edgecolor="#182736", label="Original CSB"),
         Patch(facecolor="none", edgecolor="#883165", linestyle="--", label="10 m inset"),
     ], loc="center")
-    fig.suptitle("Pilot boundary alignment | USDA CSB and 2025 CDL")
+    fig.suptitle(f"Pilot boundary alignment | USDA CSB and {SEASON} CDL")
     fig.savefig(RESULTS / "pilot_field_alignment.png", dpi=160)
     plt.close(fig)
 
@@ -231,11 +275,15 @@ def main():
     csb = gpd.read_file(CSB)
     PROCESSED.mkdir(parents=True, exist_ok=True)
     RESULTS.mkdir(parents=True, exist_ok=True)
-    with rasterio.open(CDL) as raster:
-        if raster.count != 1 or not np.allclose(raster.res, (10, 10)):
-            raise ValueError("Expected one band of USDA crop classes at 10 m resolution.")
-        fields, interiors, counts = select_fields(csb, aoi, raster, project)
-        plot_fields(raster, fields, interiors, aoi, project["crop"]["cdl_class"])
+    substitute = not CDL.exists() and SEASON in SUBSTITUTE_CDL
+    with rasterio.open(SUBSTITUTE_CDL[SEASON][0] if substitute else CDL) as raster:
+        if not substitute and (raster.count != 1 or not np.allclose(raster.res, CDL_RESOLUTION)):
+            raise ValueError(f"Expected one band of USDA crop classes at {CDL_RESOLUTION} m resolution.")
+        fields, interiors, counts = select_fields(csb, aoi, raster, project, substitute)
+        if substitute:
+            print(f"No {SEASON} crop map. Used USDA field codes and the neighboring years' maps.")
+        else:
+            plot_fields(raster, fields, interiors, aoi, project["crop"]["cdl_class"])
 
     fields.to_file(PROCESSED / "fields.gpkg", layer="original", index=False)
     interiors.to_file(PROCESSED / "fields.gpkg", layer="interior", index=False)

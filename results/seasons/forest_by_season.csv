@@ -1,0 +1,5 @@
+method,reviews,eligible,events,net_new_rate,net_new_rate_ci_low,net_new_rate_ci_high,rule_minus_net_new_rate,rule_minus_net_new_rate_ci_low,rule_minus_net_new_rate_ci_high,persistence_rate,persistence_rate_ci_low,persistence_rate_ci_high,rule_minus_persistence_rate,rule_minus_persistence_rate_ci_low,rule_minus_persistence_rate_ci_high,season,training_rows
+rule,32,636,4968,0.709974,0.687688,0.744640,0.000000,0.000000,0.000000,0.611111,0.576335,0.664578,0.000000,0.000000,0.000000,2024,1462
+forest,32,636,4968,0.383559,0.365912,0.403248,0.326415,0.306512,0.352633,0.292484,0.264998,0.328994,0.318627,0.295277,0.351216,2024,1462
+rule,34,685,5220,0.555139,0.537749,0.597910,0.000000,0.000000,0.000000,0.464139,0.429339,0.544540,0.000000,0.000000,0.000000,2025,2098
+forest,34,685,5220,0.310331,0.298903,0.322457,0.244809,0.226055,0.292198,0.223697,0.203630,0.267124,0.240442,0.216318,0.296301,2025,2098

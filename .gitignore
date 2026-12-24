@@ -16,6 +16,7 @@ CropWatch_Project_Plan.txt
 data/raw/**
 data/interim/**
 data/processed/**
+data/seasons/**
 !data/**/.gitkeep
 data/**/*.gpkg
 data/**/*.tif

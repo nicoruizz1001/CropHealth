@@ -760,3 +760,39 @@ The forest trailed robust Z at every budget. It beat the rule and the gap at 2.5
 `python run_pipeline.py` runs every offline stage in order and skips those already up to date. See the [main README](../README.md#run).
 
 The v1 imagery review was not repeated. Its notes are tied to v1 evidence, so `src.review_imagery` needs a new `--prepare` review before it can publish v2 panels.
+
+# Phase 9 other seasons and forecasting
+
+Criteria and departures: [`docs/phase9_protocol.md`](../docs/phase9_protocol.md). Results: `results/seasons/`. Each earlier season keeps its own copy of the data layout in `data/seasons/<year>/`, which Git ignores.
+
+## Inputs
+
+| Season | Crop map | Fields | Matched to a 2025 field | Image dates |
+| --- | --- | ---: | ---: | ---: |
+| 2022 | 30 m | 88 | 14 | 73 |
+| 2023 | 30 m | 80 | 49 | 66 |
+| 2024 | None (see below) | 72 | 17 | 68 |
+| 2025 | 10 m | 79 | 79 | 75 |
+
+- **Crop map check.** The downloader compares the map with USDA's own codes for corn and soybean fields and rejects it below 70% agreement. The faulty 2024 map scored 27%. The 2022, 2023 and saved 2025 maps scored 84–90%.
+- **2024 fields.** A field counts as corn when USDA's boundary release codes it as corn for 2024, and at least 90% of its pixels were a single crop, corn or soybeans, in both 2023 and 2025. This uses a later map, so the 2024 field list could not have been made during 2024.
+- **Matching.** Few fields match because crops rotate. Matching is used for reporting only.
+
+## Outputs
+
+| File | Contents |
+| --- | --- |
+| `decision.json`, `forecast_decision.json` | Verdicts against the protocol |
+| `alerts_by_season.csv` | Real alerts per season with the 2025 settings |
+| `rule_by_season.csv` | Benchmark per season. `rule_frozen` uses the fixed thresholds. The other methods are set to 5% workload, except `rule_old_threshold` (−0.15) |
+| `rule_without_suspect_fields.csv` | The same, without fields that look less than 80% corn and soybeans in the 2025 map. Exploratory |
+| `forest_by_season.csv` | Isolation Forest trained on earlier seasons only |
+| `area_baseline.csv` | Median NDVI of all corn fields per period, against earlier seasons |
+| `field_matches.csv` | Field matches with 2025 |
+| `forecast_*.csv` | Tuning, errors by period and field, error differences and the alert comparison |
+
+## Reading the results
+
+- **Area-wide shortfalls.** The marker appears in one 2024 period (from September 8) and three 2025 periods (from August 29, September 8 and September 18). All fall when corn matures and is harvested. The 2025 crop also greened up earlier than in the other seasons, so an early finish is a plausible cause. The data cannot confirm it.
+- **Thin baselines.** `baseline_min_fields` gives the fewest fields behind any season in the baseline. The September 18 period of 2022 has two.
+- **Forecast inputs.** Features use only values known when the current period ends. Settings were chosen on 2024, then the model was refitted on 2022–2024. 2025 had been studied in earlier phases, and the model's settings were not chosen on it. An unseen season is still needed for independent confirmation.

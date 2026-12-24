@@ -1,0 +1,7 @@
+scope,baseline,samples,difference,ci_low,ci_high
+whole season,last_valid,1426,-0.039966,-0.041203,-0.036971
+whole season,seasonal_median,1426,-0.020492,-0.031466,-0.015179
+whole season,last_plus_usual_change,1426,-0.025883,-0.033268,-0.022452
+June-August,last_valid,685,-0.042506,-0.043925,-0.039462
+June-August,seasonal_median,685,-0.015669,-0.020374,-0.008244
+June-August,last_plus_usual_change,685,-0.027819,-0.030191,-0.022094

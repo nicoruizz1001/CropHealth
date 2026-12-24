@@ -1,0 +1,30 @@
+{
+  "protocol_sha256": "1687432a03f0d5f0a7e3e407d6e9f17913119dd11b485c57055657099ec5902c",
+  "rule_checks": {
+    "2022": {
+      "workload": true,
+      "sensitivity": true,
+      "beats_forest": true
+    },
+    "2023": {
+      "workload": true,
+      "sensitivity": true,
+      "beats_forest": false
+    },
+    "2024": {
+      "workload": true,
+      "sensitivity": true,
+      "beats_forest": true
+    }
+  },
+  "rule_confirmed": false,
+  "adopt_forest": false,
+  "csv_sha256": {
+    "alerts_by_season.csv": "1d789130010211530e835570ebcadfa58ca672220da73d668a552b116d333127",
+    "rule_by_season.csv": "b91ea3108dd182055d06c13cc1b8ef79ef14b7320f415ad6664c02c39bf087d0",
+    "rule_without_suspect_fields.csv": "92afbbde8cbfd076dbcb54d1806e51017ce9e1099302ca12eaffd5d41221d1df",
+    "forest_by_season.csv": "c51c939e4eae036bba70b56bb10e6ed65be3d13f83cf48153c2dfc234bbdcde8",
+    "area_baseline.csv": "23e157f9c99e17e3ca429d83395466c15e94fdb0e7199d7c3e7963dfb381bf2e",
+    "field_matches.csv": "e8a5e650c3745d560dd2d25aa1da093816b15832dd01d139b337c8dc35493f4b"
+  }
+}
